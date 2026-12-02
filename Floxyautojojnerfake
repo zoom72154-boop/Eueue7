@@ -1,0 +1,1813 @@
+-- ── Luraph compiler-directive stubs (no-ops at runtime) ──────────────────
+-- LPH_ATTRIBUTES, PRESET, ERROR_HANDLING, and FAST are Luraph obfuscator
+-- directives that only exist during compilation. They are stripped before the
+-- bytecode is generated and are never evaluated at runtime. The deobfuscated
+-- source still contains the raw calls, so we stub them out here so they
+-- resolve to no-ops instead of crashing with "attempt to call a nil value".
+local FAST            = "FAST"
+local function PRESET(...)   end
+local function ERROR_HANDLING(...) end
+local function LPH_ATTRIBUTES(...) end
+
+-- ── Missing upvalue declarations for YxyComputePetApproachRoute ──────────
+-- _obsCache, _obsMem, and _obsDirtyAt are referenced inside the approach-
+-- route function as upvalues but are never declared at module scope in the
+-- extracted source. Declare them here so the function closes over real tables
+-- rather than nil globals.
+local _obsCache    = {}
+local _obsMem      = {}
+local _obsDirtyAt  = 0
+
+
+-- Wait until Roblox has finished loading before initializing the script.
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+do
+    local Players    = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local LocalPlayer = Players.LocalPlayer
+    while not LocalPlayer do RunService.Heartbeat:Wait() LocalPlayer = Players.LocalPlayer end
+
+    -- Yxy corridor noclip: continuously active while the local character is
+    -- anywhere between the two X/Z coordinates, at ANY height.
+    -- Collision is disabled on the local character only; world parts are untouched.
+    do
+        local _YxyNoclipMinX, _YxyNoclipMaxX = -387.848, -367.163
+        local _YxyNoclipMinZ, _YxyNoclipMaxZ = 54.156, 85.621
+        local _YxyNoclipMinY, _YxyNoclipMaxY = -7.10, 28.058
+        local _YxyNoclipOriginal = setmetatable({}, { __mode = "k" })
+        local _YxyNoclipCharacter
+        local _YxyNoclipInside = false
+
+        local function _YxyNoclipRestore()
+            for part, original in pairs(_YxyNoclipOriginal) do
+                if part and part.Parent then
+                    pcall(function() part.CanCollide = original end)
+                end
+                _YxyNoclipOriginal[part] = nil
+            end
+        end
+
+        local function _YxyNoclipSetCharacter(character, enabled)
+            if not character then return end
+            for _, inst in ipairs(character:GetDescendants()) do
+                if inst:IsA("BasePart") then
+                    if enabled then
+                        if _YxyNoclipOriginal[inst] == nil then
+                            _YxyNoclipOriginal[inst] = inst.CanCollide
+                        end
+                        if inst.CanCollide then inst.CanCollide = false end
+                    elseif _YxyNoclipOriginal[inst] ~= nil then
+                        pcall(function() inst.CanCollide = _YxyNoclipOriginal[inst] end)
+                        _YxyNoclipOriginal[inst] = nil
+                    end
+                end
+            end
+        end
+
+        RunService.Heartbeat:Connect(function()
+            local character = LocalPlayer.Character
+            if character ~= _YxyNoclipCharacter then
+                _YxyNoclipRestore()
+                _YxyNoclipCharacter = character
+                _YxyNoclipInside = false
+            end
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local pos = root and root.Position
+            -- Use the axis-aligned 3D zone bounded by both supplied coordinates.
+            local inside = pos ~= nil
+                and pos.X >= _YxyNoclipMinX and pos.X <= _YxyNoclipMaxX
+                and pos.Y >= _YxyNoclipMinY and pos.Y <= _YxyNoclipMaxY
+                and pos.Z >= _YxyNoclipMinZ and pos.Z <= _YxyNoclipMaxZ
+            -- Only touch every character part when entering/leaving the zone.
+            -- Rewalking GetDescendants() on every Heartbeat caused avoidable frame work.
+            local wasInside = _YxyNoclipInside
+            if inside and not wasInside then
+                _YxyNoclipSetCharacter(character, true)
+            elseif not inside and wasInside then
+                _YxyNoclipRestore()
+            end
+            _YxyNoclipInside = inside
+        end)
+
+        -- Newly-added character parts (accessories/tools) also get noclip while
+        -- the character is inside the corridor.
+        LocalPlayer.CharacterAdded:Connect(function(character)
+            _YxyNoclipRestore()
+            _YxyNoclipCharacter = character
+            _YxyNoclipInside = false
+            character.DescendantAdded:Connect(function(inst)
+                if _YxyNoclipInside and inst:IsA("BasePart") then
+                    if _YxyNoclipOriginal[inst] == nil then
+                        _YxyNoclipOriginal[inst] = inst.CanCollide
+                    end
+                    inst.CanCollide = false
+                end
+            end)
+        end)
+        if LocalPlayer.Character then
+            LocalPlayer.Character.DescendantAdded:Connect(function(inst)
+                if _YxyNoclipInside and inst:IsA("BasePart") then
+                    if _YxyNoclipOriginal[inst] == nil then
+                        _YxyNoclipOriginal[inst] = inst.CanCollide
+                    end
+                    inst.CanCollide = false
+                end
+            end)
+        end
+    end
+
+    _G.Yxy_ShowTPPath = (_G.Yxy_ShowTPPath == true) -- default OFF (was on; heavy Parts during TP)
+
+-- KXM hub pathfinder transplant. This intentionally uses KXM's map geometry,
+-- visibility-graph short route, and 4-stud A* grid around bases + shop.
+-- The outer wrapper keeps YXY's existing route interface and memoization.
+local function _buildKxmPathfinder()
+        -- ── base geometry (from hub) ──
+        local BASES_LOW = {
+        [1]=Vector3.new(-476.52,-2,220.94),[2]=Vector3.new(-476.52,-2,113.77),
+        [3]=Vector3.new(-476.52,-2,6.18),[4]=Vector3.new(-476.52,-2,-101.07),
+        [5]=Vector3.new(-342.66,-2,221.45),[6]=Vector3.new(-342.66,-2,113.41),
+        [7]=Vector3.new(-342.66,-2,6.25),[8]=Vector3.new(-342.66,-2,-99.73),
+        }
+        local BASES_HIGH = {
+        [1]=Vector3.new(-479.51,18,220.94),[2]=Vector3.new(-479.51,18,113.77),
+        [3]=Vector3.new(-479.51,18,6.18),[4]=Vector3.new(-479.51,18,-101.07),
+        [5]=Vector3.new(-339.48,18,221.45),[6]=Vector3.new(-339.48,18,113.41),
+        [7]=Vector3.new(-339.48,18,6.25),[8]=Vector3.new(-339.48,18,-99.73),
+        }
+        local _PLOT_BOXES = {
+        [1] = { minX = -525.25, maxX = -479.75, minY = -10.10, maxY = 43.90, minZ = 196.61, maxZ = 242.11 },
+        [2] = { minX = -525.25, maxX = -479.75, minY = -10.10, maxY = 43.90, minZ = 89.61, maxZ = 135.11 },
+        [3] = { minX = -525.25, maxX = -479.75, minY = -10.10, maxY = 43.90, minZ = -17.39, maxZ = 28.11 },
+        [4] = { minX = -525.25, maxX = -479.75, minY = -10.10, maxY = 43.90, minZ = -124.39, maxZ = -78.89 },
+        [5] = { minX = -339.44, maxX = -293.94, minY = -10.10, maxY = 43.90, minZ = 199.11, maxZ = 244.61 },
+        [6] = { minX = -339.44, maxX = -293.94, minY = -10.10, maxY = 43.90, minZ = 92.11, maxZ = 137.61 },
+        [7] = { minX = -339.44, maxX = -293.94, minY = -10.10, maxY = 43.90, minZ = -14.89, maxZ = 30.61 },
+        [8] = { minX = -339.44, maxX = -293.94, minY = -10.10, maxY = 43.90, minZ = -121.89, maxZ = -76.39 },
+        }
+        local _PLOT_PAD = 8
+        local _SHOP_PAD = 4
+        local function _segHitsPlotPad(a, b, k)
+        local box = _PLOT_BOXES[k]
+        local minX, maxX = box.minX - _PLOT_PAD, box.maxX + _PLOT_PAD
+        local minZ, maxZ = box.minZ - _PLOT_PAD, box.maxZ + _PLOT_PAD
+        local dx, dz = b.X - a.X, b.Z - a.Z
+        local t0, t1 = 0, 1
+        local function clip(p, q)
+        if p > -1e-12 and p < 1e-12 then
+        return q >= 0
+        end
+        local r = q / p
+        if p < 0 then
+        if r > t1 then return false end
+        if r > t0 then t0 = r end
+        else
+        if r < t0 then return false end
+        if r < t1 then t1 = r end
+        end
+        return true
+        end
+        if not clip(-dx, a.X - minX) then return false end
+        if not clip(dx, maxX - a.X) then return false end
+        if not clip(-dz, a.Z - minZ) then return false end
+        if not clip(dz, maxZ - a.Z) then return false end
+        return true
+        end
+        local FRONT_Y_LOW = -3.048248
+        local FRONT_Y_HIGH = 16.850762
+        local COLUMN_SPLIT_X = -410
+        local FRONT_Z_CLAMP = 8
+        local SIDE_NEAR_Z = 45
+        local function getClosestBaseIdx(pos)
+        local closest, dist = 1, math.huge
+        for i = 1, 8 do
+        local b = BASES_LOW[i]
+        local d = (pos.X - b.X)^2 + (pos.Z - b.Z)^2
+        if d < dist then dist = d; closest = i end
+        end
+        return closest
+        end
+        -- ── path: route / A* / jump arc (from hub) ──
+        local _MID_BOXES = {
+        { minX = -450.30, maxX = -435.20, minY = -11.40, maxY = 2.70, minZ = 29.05, maxZ = 51.30 },
+        { minX = -445.66, maxX = -434.56, minY = -10.12, maxY = 3.80, minZ = 54.67, maxZ = 67.69 },
+        { minX = -385.76, maxX = -367.76, minY = -10.00, maxY = 5.84, minZ = 56.26, maxZ = 81.26 },
+        { minX = -443.55, maxX = -434.52, minY = -11.40, maxY = 6.42, minZ = 70.83, maxZ = 87.11 },
+        { minX = -440.83, maxX = -438.98, minY = -9.50, maxY = -1.98, minZ = 36.37, maxZ = 43.65 },
+        { minX = -386.35, maxX = -371.25, minY = -11.40, maxY = 2.70, minZ = 29.10, maxZ = 51.35 },
+        }
+        local function _segmentHitsShop(a, b)
+        local function inside(p)
+        for i = 1, #_MID_BOXES do
+        local box = _MID_BOXES[i]
+        if p.X >= box.minX - _SHOP_PAD and p.X <= box.maxX + _SHOP_PAD
+        and p.Y >= box.minY and p.Y <= box.maxY
+        and p.Z >= box.minZ - _SHOP_PAD and p.Z <= box.maxZ + _SHOP_PAD then
+        return true
+        end
+        end
+        return false
+        end
+        local mag = (b - a).Magnitude
+        if mag < 0.05 then return inside(a) end
+        local n = math.max(6, math.floor(mag / 3))
+        for i = 0, n do
+        if inside(a + (b - a) * (i / n)) then return true end
+        end
+        return false
+        end
+        local function _clearWide(a, b, ignA, ignB)
+        if _segmentHitsShop(a, b) then return false end
+        for k = 1, 8 do
+        if k ~= ignA and k ~= ignB and _segHitsPlotPad(a, b, k) then return false end
+        end
+        return true
+        end
+        local function _len(pts)
+        local s, prev = 0, pts[1]
+        for k = 2, #pts do s = s + (pts[k] - prev).Magnitude; prev = pts[k] end
+        return s
+        end
+        local function _nearestBase(p)
+        for i = 1, 8 do
+        local box = _PLOT_BOXES[i]
+        if p.X >= box.minX and p.X <= box.maxX and p.Z >= box.minZ and p.Z <= box.maxZ then
+        return i
+        end
+        end
+        local bi, bd = nil, math.huge
+        for i = 1, 8 do
+        local b = BASES_LOW[i]
+        local d = (p.X - b.X) ^ 2 + (p.Z - b.Z) ^ 2
+        if d < bd then bd = d; bi = i end
+        end
+        if bd > 90 * 90 then return nil end
+        return bi
+        end
+        local function _ptHitsBase(px, pz, k, ignB)
+        if k == ignB then return false end
+        local box = _PLOT_BOXES[k]
+        return px >= (box.minX - _PLOT_PAD) and px <= (box.maxX + _PLOT_PAD)
+        and pz >= (box.minZ - _PLOT_PAD) and pz <= (box.maxZ + _PLOT_PAD)
+        end
+        local function _segmentHitsOtherBase(a, b, ignA, ignB)
+        for k = 1, 8 do
+        if k ~= ignA and k ~= ignB and _segHitsPlotPad(a, b, k) then return true end
+        end
+        return false
+        end
+        local function _canSeeSide(p, dest, iTo)
+        if not iTo then iTo = getClosestBaseIdx(dest) end
+        if (dest - p).Magnitude < 6 then return true end
+        if iTo and _ptHitsBase(p.X, p.Z, iTo, nil) then return false end
+        if _segmentHitsOtherBase(p, dest, nil, iTo) then return false end
+        if (dest - p).Magnitude >= 6 and _segmentHitsShop(p, dest) then return false end
+        return true
+        end
+        local _GCELL = 4
+        local _GX0, _GZ0 = -540, -150
+        local _GNX = 67
+        local _GNZ = 105
+        local _GSHOP = table.create(_GNX * _GNZ, false)
+        local _GPLOT = {}
+        for k = 1, 8 do
+        _GPLOT[k] = table.create(_GNX * _GNZ, false)
+        end
+        do
+        local shopPad = _SHOP_PAD
+        for iz = 0, _GNZ - 1 do
+        local z0 = _GZ0 + iz * _GCELL
+        local z1 = z0 + _GCELL
+        for ix = 0, _GNX - 1 do
+        local x0 = _GX0 + ix * _GCELL
+        local x1 = x0 + _GCELL
+        local idx = iz * _GNX + ix + 1
+        for s = 1, #_MID_BOXES do
+        local b = _MID_BOXES[s]
+        if x1 > (b.minX - shopPad) and x0 < (b.maxX + shopPad)
+        and z1 > (b.minZ - shopPad) and z0 < (b.maxZ + shopPad) then
+        _GSHOP[idx] = true
+        break
+        end
+        end
+        for k = 1, 8 do
+        local b = _PLOT_BOXES[k]
+        local p = _PLOT_PAD
+        if x1 > (b.minX - p) and x0 < (b.maxX + p)
+        and z1 > (b.minZ - p) and z0 < (b.maxZ + p) then
+        _GPLOT[k][idx] = true
+        end
+        end
+        end
+        end
+        end
+        local function _gWalk(ix, iz, ignA, ignB)
+        if ix < 0 or iz < 0 or ix >= _GNX or iz >= _GNZ then return false end
+        local idx = iz * _GNX + ix + 1
+        if _GSHOP[idx] then return false end
+        for k = 1, 8 do
+        if k ~= ignA and k ~= ignB and _GPLOT[k][idx] then return false end
+        end
+        return true
+        end
+        local function _gNear(ix, iz, ignA, ignB)
+        if _gWalk(ix, iz, ignA, ignB) then return ix, iz end
+        for r = 1, 12 do
+        for dz = -r, r do
+        for dx = -r, r do
+        if math.abs(dx) == r or math.abs(dz) == r then
+        local x, z = ix + dx, iz + dz
+        if _gWalk(x, z, ignA, ignB) then return x, z end
+        end
+        end
+        end
+        end
+        return nil
+        end
+        local function _routeLen(pts)
+        if not pts or #pts < 2 then return math.huge end
+        return _len(pts)
+        end
+        local function _pullPath(pts, y, iFrom, iTo)
+        if not pts or #pts < 3 then return pts end
+        local out = { pts[1] }
+        local i = 1
+        while i < #pts do
+        local far = i + 1
+        for j = i + 2, #pts do
+        local a = Vector3.new(pts[i].X, y, pts[i].Z)
+        local b = Vector3.new(pts[j].X, y, pts[j].Z)
+        if _clearWide(a, b, iFrom, iTo) then
+        far = j
+        end
+        end
+        out[#out + 1] = pts[far]
+        i = far
+        end
+        if #out >= 3 then
+        local simp = { out[1] }
+        for k = 2, #out - 1 do
+        local a, b, c = out[k - 1], out[k], out[k + 1]
+        local v1, v2 = b - a, c - b
+        if not (v1.Magnitude > 0.5 and v2.Magnitude > 0.5
+        and v1.Unit:Dot(v2.Unit) >= 0.995) then
+        if (b - simp[#simp]).Magnitude > 0.5 then
+        simp[#simp + 1] = b
+        end
+        end
+        end
+        local last = out[#out]
+        if (last - simp[#simp]).Magnitude > 0.5 then
+        simp[#simp + 1] = last
+        end
+        out = simp
+        end
+        return out
+        end
+        local function _astarXZ(fromPos, toPos, y, ignA, ignB)
+        local sx = math.floor((fromPos.X - _GX0) / _GCELL)
+        local sz = math.floor((fromPos.Z - _GZ0) / _GCELL)
+        local gx = math.floor((toPos.X - _GX0) / _GCELL)
+        local gz = math.floor((toPos.Z - _GZ0) / _GCELL)
+        sx, sz = _gNear(sx, sz, ignA, ignB)
+        gx, gz = _gNear(gx, gz, ignA, ignB)
+        if not sx or not gx then return nil end
+        local start = sz * _GNX + sx + 1
+        local goal = gz * _GNX + gx + 1
+        local function h(ix, iz)
+        local dx, dz = math.abs(ix - gx), math.abs(iz - gz)
+        local m = dx < dz and dx or dz
+        return (dx + dz - m) + m * 1.41427733
+        end
+        local gScore = {}
+        local came = {}
+        local closed = {}
+        local hf, hi = {}, {}
+        local function push(f, idx)
+        local i = #hf + 1
+        hf[i], hi[i] = f, idx
+        while i > 1 do
+        local p = math.floor(i * 0.5)
+        if hf[p] <= hf[i] then break end
+        hf[p], hf[i] = hf[i], hf[p]
+        hi[p], hi[i] = hi[i], hi[p]
+        i = p
+        end
+        end
+        local function pop()
+        local n = #hf
+        if n == 0 then return nil end
+        local idx = hi[1]
+        hf[1], hi[1] = hf[n], hi[n]
+        hf[n], hi[n] = nil, nil
+        local i = 1
+        n = n - 1
+        while true do
+        local l, r, s = i * 2, i * 2 + 1, i
+        if l <= n and hf[l] < hf[s] then s = l end
+        if r <= n and hf[r] < hf[s] then s = r end
+        if s == i then break end
+        hf[i], hf[s] = hf[s], hf[i]
+        hi[i], hi[s] = hi[s], hi[i]
+        i = s
+        end
+        return idx
+        end
+        gScore[start] = 0
+        push(h(sx, sz), start)
+        local found = false
+        local nVisit = 0
+        while #hf > 0 do
+        local cur = pop()
+        if closed[cur] then continue end
+        closed[cur] = true
+        if cur == goal then found = true; break end
+        nVisit += 1
+        if nVisit > 8000 then break end
+        local c0 = cur - 1
+        local cx, cz = c0 % _GNX, math.floor(c0 / _GNX)
+        for dz = -1, 1 do
+        for dx = -1, 1 do
+        if dx == 0 and dz == 0 then continue end
+        local nx, nz = cx + dx, cz + dz
+        if not _gWalk(nx, nz, ignA, ignB) then continue end
+        if dx ~= 0 and dz ~= 0 then
+        if not _gWalk(cx + dx, cz, ignA, ignB) then continue end
+        if not _gWalk(cx, cz + dz, ignA, ignB) then continue end
+        end
+        local nidx = nz * _GNX + nx + 1
+        if closed[nidx] then continue end
+        local step = (dx ~= 0 and dz ~= 0) and 1.41425904 or 1
+        local ng = (gScore[cur] or 1e9) + step
+        if ng < (gScore[nidx] or 1e9) then
+        gScore[nidx] = ng
+        came[nidx] = cur
+        push(ng + h(nx, nz), nidx)
+        end
+        end
+        end
+        end
+        if not found then return nil end
+        local chain = {}
+        local c = goal
+        while c do
+        chain[#chain + 1] = c
+        c = came[c]
+        end
+        local pts = {}
+        for i = #chain, 1, -1 do
+        local id = chain[i] - 1
+        local ix, iz = id % _GNX, math.floor(id / _GNX)
+        pts[#pts + 1] = Vector3.new(
+        _GX0 + (ix + 0.5) * _GCELL,
+        y,
+        _GZ0 + (iz + 0.5) * _GCELL)
+        end
+        if #pts == 0 then return nil end
+        pts[1] = Vector3.new(fromPos.X, y, fromPos.Z)
+        pts[#pts] = Vector3.new(toPos.X, y, toPos.Z)
+        return _pullPath(pts, y, ignA, ignB)
+        end
+        local function _visShort(fromPos, toPos, y, ignA, ignB)
+        local a0 = Vector3.new(fromPos.X, y, fromPos.Z)
+        local b0 = Vector3.new(toPos.X, y, toPos.Z)
+        if (a0 - b0).Magnitude < 0.5 then
+        return { a0, b0 }
+        end
+        if _clearWide(a0, b0, ignA, ignB) then
+        return { a0, b0 }
+        end
+        local boxes = {}
+        local pad = _PLOT_PAD
+        for k = 1, 8 do
+        if k ~= ignA and k ~= ignB then
+        local b = _PLOT_BOXES[k]
+        boxes[#boxes + 1] = {
+        minX = b.minX - pad, maxX = b.maxX + pad,
+        minZ = b.minZ - pad, maxZ = b.maxZ + pad,
+        }
+        end
+        end
+        local sp = _SHOP_PAD
+        for s = 1, #_MID_BOXES do
+        local b = _MID_BOXES[s]
+        boxes[#boxes + 1] = {
+        minX = b.minX - sp, maxX = b.maxX + sp,
+        minZ = b.minZ - sp, maxZ = b.maxZ + sp,
+        }
+        end
+        local function inBox(x, z)
+        for i = 1, #boxes do
+        local b = boxes[i]
+        if x >= b.minX and x <= b.maxX and z >= b.minZ and z <= b.maxZ then
+        return true
+        end
+        end
+        return false
+        end
+        local nx = { fromPos.X, toPos.X }
+        local nz = { fromPos.Z, toPos.Z }
+        local eps = 0.45
+        for i = 1, #boxes do
+        local b = boxes[i]
+        local cx = { b.minX - eps, b.maxX + eps, b.maxX + eps, b.minX - eps }
+        local cz = { b.minZ - eps, b.minZ - eps, b.maxZ + eps, b.maxZ + eps }
+        for c = 1, 4 do
+        if not inBox(cx[c], cz[c]) then
+        nx[#nx + 1] = cx[c]
+        nz[#nz + 1] = cz[c]
+        end
+        end
+        end
+        local n = #nx
+        if n < 2 then return nil end
+        local inf = 1e18
+        local g = table.create(n, inf)
+        local prv = table.create(n, 0)
+        local used = table.create(n, false)
+        g[1] = 0
+        for _ = 1, n do
+        local u, best = 0, inf
+        for i = 1, n do
+        if not used[i] and g[i] < best then
+        best = g[i]
+        u = i
+        end
+        end
+        if u == 0 then break end
+        used[u] = true
+        if u == 2 then break end
+        local pa = Vector3.new(nx[u], y, nz[u])
+        for v = 1, n do
+        if used[v] or v == u then continue end
+        local dx, dz = nx[v] - nx[u], nz[v] - nz[u]
+        local dist = math.sqrt(dx * dx + dz * dz)
+        if dist < 0.05 or g[u] + dist >= g[v] then continue end
+        local pb = Vector3.new(nx[v], y, nz[v])
+        if _clearWide(pa, pb, ignA, ignB) then
+        g[v] = g[u] + dist
+        prv[v] = u
+        end
+        end
+        end
+        if g[2] >= inf * 0.5 or prv[2] == 0 then return nil end
+        local chain = { 2 }
+        local c = 2
+        local guard = 0
+        while c ~= 1 do
+        c = prv[c]
+        if c == 0 then return nil end
+        chain[#chain + 1] = c
+        guard += 1
+        if guard > n then return nil end
+        end
+        local pts = {}
+        for i = #chain, 1, -1 do
+        local id = chain[i]
+        pts[#pts + 1] = Vector3.new(nx[id], y, nz[id])
+        end
+        pts[1] = a0
+        pts[#pts] = b0
+        return _pullPath(pts, y, ignA, ignB)
+        end
+        local function computeRoute(fromPos, toPos, facingDir)
+        local y = fromPos.Y
+        local iFrom, iTo = _nearestBase(fromPos), _nearestBase(toPos)
+        if not iTo then iTo = getClosestBaseIdx(toPos) end
+        local route
+        local hitsShop = _segmentHitsShop(fromPos, toPos)
+        if _canSeeSide(fromPos, toPos, iTo) and not hitsShop then
+        route = { toPos }
+
+        else
+        local best, bestL = nil, math.huge
+        local function take(pts, via)
+        if not pts or #pts < 1 then return end
+        local copy = {}
+        for i = 1, #pts do
+        copy[i] = pts[i]
+        end
+        if (copy[#copy] - toPos).Magnitude > 0.5 then
+        copy[#copy + 1] = toPos
+        end
+        local L = _routeLen(copy)
+        if L < bestL then
+        best, bestL = copy, L
+
+        end
+        end
+        take(_visShort(fromPos, toPos, y, iFrom, iTo), "short")
+        if not best then
+        take(_astarXZ(fromPos, toPos, y, iFrom, iTo), "astar")
+        end
+        if best then
+        route = best
+        else
+        route = { toPos }
+
+        end
+        end
+        return route
+        end
+        local function _jumpPath(fromPos, toPos, facingDir)
+        local ok, route = pcall(computeRoute, fromPos, toPos, facingDir)
+        if not ok or type(route) ~= "table" or #route == 0 then route = { toPos } end
+        local function inBox(p, list, pad)
+        for k = 1, #list do
+        local b = list[k]
+        if p.X >= b.minX - pad and p.X <= b.maxX + pad and p.Z >= b.minZ - pad and p.Z <= b.maxZ + pad then return true end
+        end
+        return false
+        end
+        local samples, segOf = {}, {}
+        local prev = Vector3.new(fromPos.X, 0, fromPos.Z)
+        samples[1], segOf[1] = prev, 1
+        for i, wp in ipairs(route) do
+        local cur = Vector3.new(wp.X, 0, wp.Z)
+        local n = math.max(1, math.ceil((cur - prev).Magnitude / 2))
+        for s = 1, n do
+        samples[#samples + 1] = prev:Lerp(cur, s / n)
+        segOf[#samples] = i
+        end
+        prev = cur
+        end
+        local ie = 1
+        while ie <= #samples and inBox(samples[ie], _PLOT_BOXES, _PLOT_PAD) do ie += 1 end
+        local ia = #samples
+        while ia >= 1 and inBox(samples[ia], _PLOT_BOXES, _PLOT_PAD) do ia -= 1 end
+        if ie >= ia then return nil end
+        local E, N = samples[ie], samples[ia]
+        local D = (N - E).Magnitude
+        if D < 20 then return nil end
+        local need = 0
+        local fine = math.ceil(D / 2)
+        for s = 1, fine - 1 do
+        local t = s / fine
+        local xz = E:Lerp(N, t)
+        local clear = (inBox(xz, _PLOT_BOXES, _PLOT_PAD) and 50) or (inBox(xz, _MID_BOXES, _SHOP_PAD) and 12) or nil
+        if clear then
+        local h = (clear - (fromPos.Y + (toPos.Y - fromPos.Y) * t)) / (4 * t * (1 - t))
+        if h > need then need = h end
+        end
+        end
+        local H = math.max(need, math.min(D * 0.15, 25), 6)
+        if H > 100 then return nil end
+        local out = {}
+        for i = 1, segOf[ie] - 1 do
+        out[#out + 1] = Vector3.new(route[i].X, fromPos.Y, route[i].Z)
+        end
+        local steps = math.max(8, math.ceil(D / 10))
+        for s = 1, steps do
+        local t = s / steps
+        local xz = E:Lerp(N, t)
+        out[#out + 1] = Vector3.new(xz.X, fromPos.Y + (toPos.Y - fromPos.Y) * t + 4 * H * t * (1 - t), xz.Z)
+        end
+        for i = segOf[ia], #route do
+        out[#out + 1] = (i == #route) and toPos or Vector3.new(route[i].X, toPos.Y, route[i].Z)
+        end
+        if (out[#out] - toPos).Magnitude > 0.5 then out[#out + 1] = toPos end
+        return out
+        end
+        return computeRoute, _jumpPath
+    end
+local _kxmComputeRoute, _kxmJumpPath = _buildKxmPathfinder()
+
+_G.YxyComputePetApproachRoute = function(part, fromPos) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+    local exactPos = part.Position
+    local isSecondFloor = exactPos.Y > 10 and not f2UnderActive(exactPos.Y)
+    local signPart = getClosestBaseSign(part)
+    local targetBasePos
+    local waypoints, usedPathfinding = {}, false
+    local _sideChosen, _f2DropIn = false, false
+    local _baseAvoidRoute
+    local function _segAABB(ax, az, bx, bz, x0, z0, x1, z1) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+        local dx, dz = bx - ax, bz - az; local tmin, tmax = 0, 1
+        if math.abs(dx) < 1e-6 then if ax < x0 or ax > x1 then return false end
+        else local t1, t2 = (x0 - ax) / dx, (x1 - ax) / dx; if t1 > t2 then t1, t2 = t2, t1 end tmin = math.max(tmin, t1); tmax = math.min(tmax, t2); if tmin > tmax then return false end end
+        if math.abs(dz) < 1e-6 then if az < z0 or az > z1 then return false end
+        else local t1, t2 = (z0 - az) / dz, (z1 - az) / dz; if t1 > t2 then t1, t2 = t2, t1 end tmin = math.max(tmin, t1); tmax = math.min(tmax, t2); if tmin > tmax then return false end end
+        return true
+    end
+    local _cR, _lE
+    local function _charDims() LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        if not _cR then
+            local _c = LocalPlayer.Character
+            local _h = _c and _c:FindFirstChild("HumanoidRootPart")
+            local _hum = _c and _c:FindFirstChildOfClass("Humanoid")
+            _cR = _h and math.clamp(math.max(_h.Size.X, _h.Size.Z) * 0.5 + 3, 4, 7) or 4
+            _lE = _h and math.max(3, _h.Size.Y * 0.5 + ((_hum and _hum.HipHeight) or 2)) or 3
+        end
+        return _cR, _lE
+    end
+    local function _rpEx(extra, respect) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        local ig = { LocalPlayer.Character }
+        local cl = Workspace:FindFirstChild(tostring(LocalPlayer.UserId) .. "_Clone")
+        if cl then ig[#ig + 1] = cl end
+        if extra then for _, e in ipairs(extra) do ig[#ig + 1] = e end end
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = ig
+        if respect then rp.RespectCanCollide = true end
+        return rp, ig
+    end
+    local function tryPath(dst, srcY) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        if _baseAvoidRoute then local _r = _baseAvoidRoute(dst, srcY) if _r and #_r >= 1 then return _r, true end end
+        return nil, false
+    end
+    local function cruiseYFor(_floorY) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        if not isSecondFloor then return -2.8 end
+        local _cy2 = tonumber(_G.Yxy_CruiseY_F2)
+        if not _cy2 then
+            _cy2 = 18
+            if signPart and signPart:IsA("BasePart") then
+                local _cfS, _sS = signPart.CFrame, signPart.Size
+                local _eyS = math.abs(_cfS.RightVector.Y) * _sS.X + math.abs(_cfS.UpVector.Y) * _sS.Y + math.abs(_cfS.LookVector.Y) * _sS.Z
+                local _, _legS = _charDims()
+                _cy2 = signPart.Position.Y + _eyS * 0.5 + _legS + (tonumber(_G.Yxy_F2SignClear) or 2)
+            end end
+        return _cy2
+    end
+    local plotsFolder = Workspace:FindFirstChild("Plots")
+    local function plotOf(inst) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        local node = inst
+        while node and node.Parent do if node.Parent == plotsFolder then return node end node = node.Parent end
+        return nil
+    end
+    local destPlot = signPart and plotOf(signPart) or nil
+    local myPlot = nil
+    if plotsFolder then
+        local meName, meDisp = LocalPlayer.Name:lower(), LocalPlayer.DisplayName:lower()
+        for _, plot in ipairs(plotsFolder:GetChildren()) do
+            local sign = plot:FindFirstChild("PlotSign")
+            local label = sign and sign:FindFirstChildWhichIsA("TextLabel", true)
+            if label then
+                local t = tostring(label.Text or ""):lower()
+                if t:find(meName, 1, true) or t:find(meDisp, 1, true) then myPlot = plot; break end
+            end end end
+    local function collectObstacles() LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+        local _abs, _min, _max, _huge = math.abs, math.min, math.max, math.huge
+        local _sliceT = os.clock()
+        local function _yieldSlice() -- spread the scan over frames instead of one big freeze
+            -- FIX v2: tightened further to 0.001 (1ms) — the 2ms budget was still
+            -- long enough to cause visible hitches on large workspaces. At 1ms the
+            -- scan yields ~60 times per second, keeping each slice sub-frame even
+            -- under heavy obstacle loads during TP.
+            if os.clock() - _sliceT > 0.001 then
+                RunService.Heartbeat:Wait()
+                _sliceT = os.clock()
+            end
+        end
+        local _charR = tonumber(_G.Yxy_CharRadius) or _charDims()
+        local _obPad, _groundXZ = _G.Yxy_ObstaclePad or 4, _G.Yxy_GroundXZ or 90
+        local _avoidD = tonumber(_G.Yxy_AvoidDist)
+        if _avoidD then
+            local _ch0 = LocalPlayer.Character
+            local _okE, _ext = pcall(function() return _ch0 and _ch0:GetExtentsSize() end)
+            _charR = math.clamp((_okE and _ext and math.max(_ext.X, _ext.Z) * 0.5) or 2, 1.5, 4)
+            _obPad = _avoidD
+        end
+        local _obMaxR, _plotMrg = _G.Yxy_ObstacleMaxR or 150, _G.Yxy_PlotSkipMargin or 4
+        local _flatDef, _noclipSkipOn = (_G.Yxy_WheelFlat ~= false), (_G.Yxy_ObstacleSkipNoclip ~= false and _G.Yxy_NoclipMachines ~= false)
+        local _noclipKW = _G.Yxy_NoclipKW or { "truck", "fuse", "craft", "incubator", "cupid", "soccerball" }
+        local function _plotXZ(plot) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            if not plot then return nil end
+            local _ok, _cf, _sz = pcall(function() LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return plot:GetBoundingBox() end)
+            if not _ok or not _cf then return nil end
+            return _cf.Position.X, _cf.Position.Z, _max(_sz.X, _sz.Z) * 0.5
+        end
+        local _dpx, _dpz, _dpr = _plotXZ(destPlot)
+        local _mpx, _mpz, _mpr = _plotXZ(myPlot)
+        local function _nearPlot(cx, cz) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            return (_dpx and Vector2.new(cx - _dpx, cz - _dpz).Magnitude < (_dpr + _plotMrg))
+                or (_mpx and Vector2.new(cx - _mpx, cz - _mpz).Magnitude < (_mpr + _plotMrg)) or false
+        end
+        local function _inb(q) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return _abs(q.X)<50000 and _abs(q.Y)<50000 and _abs(q.Z)<50000 end
+        local function _pbox(p) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+            local q = p.Position
+            if not _inb(q) then return nil end
+            local s, cf = p.Size, p.CFrame
+            local rv, uv, lv = cf.RightVector, cf.UpVector, cf.LookVector
+            local hx = (_abs(rv.X)*s.X + _abs(uv.X)*s.Y + _abs(lv.X)*s.Z) * 0.5
+            local hy = (_abs(rv.Y)*s.X + _abs(uv.Y)*s.Y + _abs(lv.Y)*s.Z) * 0.5
+            local hz = (_abs(rv.Z)*s.X + _abs(uv.Z)*s.Y + _abs(lv.Z)*s.Z) * 0.5
+            if _max(hx, hz) * 2 > _groundXZ then return nil end
+            return q, hx, hy, hz
+        end
+        local _exName = { Debris=true, Sounds=true, Interacts=true, rods=true, __PROJECTILES=true, RenderedMovingAnimals=true, ToolsAdds=true, Road=true }
+        local _exSub = { "jew_","esp","tracer","xitp","xitemp","_clone","highlight","projectile","cybermap","vfx" }
+        local function _excludedTop(inst) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+            if inst == myPlot or inst == destPlot or inst == plotsFolder or inst:IsA("Terrain") or inst:IsA("Camera") then return true end
+            local nm = inst.Name
+            if _exName[nm] or (nm == "Events" and _G.Yxy_ObstacleSkipEvents == true) then return true end
+            local n = nm:lower()
+            for _, k in ipairs(_exSub) do if n:find(k, 1, true) then return true end end
+            return inst:FindFirstChildOfClass("Humanoid") ~= nil
+        end
+        local _c0 = LocalPlayer.Character
+        local _hrp0 = _c0 and _c0:FindFirstChild("HumanoidRootPart")
+        local out, seen, _grpOk, _psvc = {}, {}, {}, game:GetService("PhysicsService")
+        local _chGrp = _hrp0 and _hrp0.CollisionGroup or "Default"
+        local function _collidesMe(g) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+            if _G.Yxy_CollGroupAware == false or g == _chGrp then return true end
+            local v = _grpOk[g]
+            if v == nil then
+                local ok, res = pcall(_psvc.CollisionGroupsAreCollidable, _psvc, _chGrp, g)
+                v = (not ok) or (res and true or false); _grpOk[g] = v
+            end
+            return v
+        end
+        local function _emit(nm, mnx, mny, mnz, mxx, mxy, mxz, isHaz, isSpin, nameSpin, parts) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            local ex, ez = mxx - mnx, mxz - mnz
+            local maxH = _max(ex, ez); local coreR = maxH * 0.5
+            if maxH < 4 or coreR > _obMaxR then return end
+            local cx, cz = (mnx + mxx) / 2, (mnz + mxz) / 2
+            if _nearPlot(cx, cz) then return end
+            local hx, hz = ex * 0.5, ez * 0.5
+            local pad, wheel
+            if isHaz then
+                pad = _max(tonumber(_G.Yxy_HazardPad) or 5, _avoidD or 0) + _charR
+            else
+                local ar = _max(hx, hz) / _max(_min(hx, hz), 0.1)
+                wheel = (isSpin or (nameSpin and (_G.Yxy_SpinNameSquare == true or ar > (tonumber(_G.Yxy_SpinArmRatio) or 1.6)))) and true or false
+                pad = wheel and ((_G.Yxy_WheelPad or 10) + _charR) or (_charR + _obPad)
+            end
+            out[#out + 1] = { center = Vector3.new(cx, (mny + mxy) / 2, cz), radius = coreR + pad, coreR = coreR, hx = hx, hz = hz, pad = pad, flat = _flatDef, name = nm, topY = mxy, wheel = wheel, haz = isHaz or nil, parts = parts }
+        end
+        local function _cluster(m) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+            if seen[m] then return end
+            seen[m] = true
+            _yieldSlice()
+            local mn = m.Name
+            local n = (mn or ""):lower()
+            if _noclipSkipOn then for _, k in ipairs(_noclipKW) do if n:find(k, 1, true) then return end end end
+            local nameSpin = n:find("wheel",1,true) or n:find("spin",1,true) or n:find("roulette",1,true) or n:find("rotat",1,true) or n:find("cyclone",1,true) or n:find("turbine",1,true)
+            local _praw, _gY = {}, _huge
+            -- FIX v2: reduced batch from 60 → 25 parts. At 60 a model with 90
+            -- BaseParts only yielded once; now it yields 3x, spreading the cost
+            -- across more frames and eliminating the residual TP hitch.
+            local _clusterPartN = 0
+            for _, p in ipairs(m:IsA("BasePart") and { m } or m:GetDescendants()) do
+                _clusterPartN = _clusterPartN + 1
+                if _clusterPartN % 25 == 0 then _yieldSlice() end
+                if p:IsA("BasePart") and p.CanCollide and _collidesMe(p.CollisionGroup) then
+                    local q, hxp, hyp, hzp = _pbox(p)
+                    if q then
+                        local y0 = q.Y - hyp
+                        if y0 < _gY then _gY = y0 end
+                        _praw[#_praw + 1] = { x0 = q.X-hxp, x1 = q.X+hxp, z0 = q.Z-hzp, z1 = q.Z+hzp, y0 = y0, y1 = q.Y+hyp, ey = hyp * 2, spin = p.AssemblyAngularVelocity.Magnitude > 0.5 }
+                    end end end
+            local mnx, mny, mnz, mxx, mxy, mxz = _huge, _huge, _huge, -_huge, -_huge, -_huge
+            local nC, isSpin, _pparts = 0, false, {}
+            local _PCAP, _slabOff = tonumber(_G.Yxy_ObstaclePartCap) or 40, (_G.Yxy_SlabFilter == false)
+            local _slabH, _slabTop = tonumber(_G.Yxy_SlabMaxH) or 1.5, _gY + (tonumber(_G.Yxy_SlabTopBand) or 1.2)
+            local _slabGround = _gY <= (tonumber(_G.Yxy_SlabGroundCeilY) or 2)
+            for _, pp in ipairs(_praw) do
+                if _slabOff or pp.spin or not (_slabGround and pp.ey <= _slabH and pp.y1 <= _slabTop) then
+                    mnx=_min(mnx,pp.x0); mny=_min(mny,pp.y0); mnz=_min(mnz,pp.z0); mxx=_max(mxx,pp.x1); mxy=_max(mxy,pp.y1); mxz=_max(mxz,pp.z1)
+                    if pp.spin then isSpin = true end
+                    nC = nC + 1
+                    if nC <= _PCAP then _pparts[nC] = pp end
+                end end
+            if nC == 0 then return end
+            _emit(mn, mnx, mny, mnz, mxx, mxy, mxz, nil, isSpin, nameSpin, nC <= _PCAP and _pparts or nil)
+        end
+        local _containers = { Map = true, SummerMap = true, MapModels = true, Decorations = true }
+        local function _scan(container, depth) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+            for _, child in ipairs(container:GetChildren()) do
+                if not _excludedTop(child) then
+                    local _m = child:IsA("Model")
+                    if (child:IsA("Folder") or (_m and _containers[child.Name])) and depth < 4 then _scan(child, depth + 1)
+                    elseif _m or child:IsA("BasePart") then _cluster(child) end
+                end end end
+        _scan(Workspace, 0)
+        local _haz = _G.Yxy_HazardNames or { "tradeplaza", "portal" }
+        local _hazMemo = {}
+        local function _isHaz(nm) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+            local v = _hazMemo[nm]
+            if v ~= nil then return v end
+            local l = nm:lower()
+            v = false
+            for _, k in ipairs(_haz) do if l:find(k, 1, true) then v = true; break end end
+            _hazMemo[nm] = v
+            return v
+        end
+        local _hseen, _ancC = {}, {}
+        local function _ancHaz(node) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            if node == nil or node == Workspace then return false end
+            local v = _ancC[node]
+            if v == nil then v = _hseen[node] or _ancHaz(node.Parent); _ancC[node] = v end
+            return v
+        end
+        local _hzC = _G.Yxy_HazRaw
+        local _hzFresh = _hzC ~= nil and (tick() - _hzC.at) < (tonumber(_G.Yxy_HazCacheTTL) or 60)
+        local _hzList, _hzN = {}, 0
+        if _hzFresh then
+            for _, r in ipairs(_hzC.list) do _emit(r[1], r[2], r[3], r[4], r[5], r[6], r[7], true) end
+        end
+        for _, d in ipairs(_hzFresh and {} or Workspace:GetDescendants()) do
+            _hzN = _hzN + 1
+            -- FIX v2: tightened further from 150 → 75 to match the more aggressive
+            -- 1ms slice budget; hazard scan now yields on every 75 descendants
+            -- instead of 150, halving the worst-case hold time per batch.
+            if _hzN % 75 == 0 then _yieldSlice() end
+            if (d:IsA("Model") or d:IsA("BasePart")) and _isHaz(d.Name) and not _ancHaz(d.Parent) then
+                _hseen[d] = true
+                local mnx, mny, mnz, mxx, mxy, mxz = _huge, _huge, _huge, -_huge, -_huge, -_huge
+                local nC = 0
+                for _, p in ipairs(d:IsA("BasePart") and { d } or d:GetDescendants()) do
+                    if p:IsA("BasePart") then
+                        local q, hxp, hyp, hzp = _pbox(p)
+                        if q then
+                            mnx=_min(mnx,q.X-hxp); mny=_min(mny,q.Y-hyp); mnz=_min(mnz,q.Z-hzp); mxx=_max(mxx,q.X+hxp); mxy=_max(mxy,q.Y+hyp); mxz=_max(mxz,q.Z+hzp)
+                            nC = nC + 1
+                        end end end
+                if nC > 0 then
+                    _hzList[#_hzList + 1] = { d.Name .. "*", mnx, mny, mnz, mxx, mxy, mxz }
+                    _emit(d.Name .. "*", mnx, mny, mnz, mxx, mxy, mxz, true)
+                end
+            end end
+        if not _hzFresh then _G.Yxy_HazRaw = { at = tick(), list = _hzList } end
+        if _G.Yxy_ObstacleMemory ~= false then
+            local _now, _mm = tick(), tonumber(_G.Yxy_ObsMemMatch) or 10
+            for _, o in ipairs(out) do
+                if o.center then
+                    local _hit
+                    for _, m in ipairs(_obsMem) do
+                        if m.name == o.name and _G.Yxy_M2(m.center.X, m.center.Z, o.center.X, o.center.Z) <= _mm + _max(m.coreR or 0, o.coreR or 0) * 0.5 then _hit = m; break end
+                    end
+                    if _hit then
+                        if (o.coreR or 0) > (_hit.coreR or 0) then
+                            _hit.center, _hit.radius, _hit.coreR, _hit.hx, _hit.hz, _hit.pad, _hit.flat, _hit.wheel = o.center, o.radius, o.coreR, o.hx, o.hz, o.pad, o.flat, o.wheel
+                        end
+                        if (o.topY or -_huge) > (_hit.topY or -_huge) then _hit.topY = o.topY end
+                        _hit.haz, _hit.seen = _hit.haz or o.haz, _now
+                    else
+                        _obsMem[#_obsMem + 1] = { name = o.name, center = o.center, radius = o.radius, coreR = o.coreR, hx = o.hx, hz = o.hz, pad = o.pad, topY = o.topY, haz = o.haz, wheel = o.wheel, flat = o.flat, seen = _now }
+                    end end end
+            local _meV, _seenMax = _hrp0 and _hrp0.Position, 0
+            if _meV then
+                for _, o in ipairs(out) do
+                    local c = o.center
+                    if c then local _sd = _G.Yxy_M2(c.X, c.Z, _meV.X, _meV.Z); if _sd > _seenMax then _seenMax = _sd end end
+                end end
+            local _liveR = _max(tonumber(_G.Yxy_ObsMemVerifyDist) or 60, _seenMax * (tonumber(_G.Yxy_ObsMemLiveFrac) or 0.8))
+            local _settling = (tick() - _obsDirtyAt) < (tonumber(_G.Yxy_ObsSettleQuiet) or 1.0)
+            local _memAdd = 0
+            for _i = #_obsMem, 1, -1 do
+                local m = _obsMem[_i]
+                if m.seen ~= _now then
+                    if not _settling and _meV and _G.Yxy_M2(m.center.X, m.center.Z, _meV.X, _meV.Z) <= _liveR then
+                        table.remove(_obsMem, _i)
+                    elseif not _nearPlot(m.center.X, m.center.Z) then
+                        out[#out + 1] = { center = m.center, radius = m.radius, coreR = m.coreR, hx = m.hx, hz = m.hz, pad = m.pad, topY = m.topY, name = (m.name or "?") .. "~", haz = m.haz, wheel = m.wheel, flat = m.flat, remembered = true }
+                        _memAdd = _memAdd + 1
+                    end end end
+            while #_obsMem > (tonumber(_G.Yxy_ObsMemMax) or 400) do table.remove(_obsMem, 1) end
+            _G.Yxy_ObsMemN, _G.Yxy_ObsMemInjected = #_obsMem, _memAdd
+        end
+        return out
+    end
+    local _obsKey = destPlot or myPlot or "g"
+    local _obsBusy = _G.Yxy_ObsBusy
+    if not _obsBusy then _obsBusy = {}; _G.Yxy_ObsBusy = _obsBusy end
+    local function _obsFresh(h)
+        if not h then return false end
+        local age = tick() - h.at
+        if age >= (tonumber(_G.Yxy_ObsCacheTTL) or 12) then return false end
+        -- world "dirty" flags can fire constantly; never rescan more often than this
+        return _obsDirtyAt <= h.at or age < (tonumber(_G.Yxy_ObsMinRescan) or 5)
+    end
+    -- the scan yields between frames now, so a second caller must wait for the
+    -- running scan instead of starting its own (that was the scan spam)
+    local _w0 = tick()
+    while _obsBusy[_obsKey] and (tick() - _w0) < 6 do RunService.Heartbeat:Wait() end
+    _obsBusy[_obsKey] = nil
+    local _obsHit = _obsCache[_obsKey]
+    local _cyberWheels
+    if _obsFresh(_obsHit) then
+        _cyberWheels = _obsHit.wheels
+    else
+        _obsBusy[_obsKey] = true
+        local _okS, _res = pcall(function()
+            return (_G.Yxy_ObstacleScan ~= false) and collectObstacles() or {}
+        end)
+        _obsBusy[_obsKey] = nil
+        _cyberWheels = (_okS and type(_res) == "table" and _res) or (_obsHit and _obsHit.wheels) or {}
+        _obsCache[_obsKey] = { wheels = _cyberWheels, at = tick() }
+    end
+    if _G.Yxy_LiftOverObstacles ~= false then
+        local _cy = cruiseYFor(0)
+        local _, _legExt = _charDims()
+        local _wheelClr = math.max(tonumber(_G.Yxy_LiftClearance)    or 7, _legExt + 1.5)
+        local _flyClr   = math.max(tonumber(_G.Yxy_FlyOverClearance) or 3, _legExt + 1.5)
+        local _liftCap = tonumber(_G.Yxy_LiftMaxUp) or (_cy < 5 and tonumber(_G.Yxy_F1LiftMaxUp)) or 14
+        local _noLift = _G.Yxy_NoLiftNames or { "admin" }
+        local _noLiftCeil = tonumber(_G.Yxy_NoLiftMaxCruise)
+        local function _forceDodge(w) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            if _noLiftCeil and _cy > _noLiftCeil then return false end
+            local nm = (w.name or ""):lower()
+            for _, k in ipairs(_noLift) do if nm:find(k, 1, true) then return true end end
+            return false
+        end
+        local _lift = {}
+        local _f1flat = (_G.Yxy_F1FlatCruise ~= false) and _cy < 5
+        for _, w in ipairs(_cyberWheels) do
+            local _clr = w.wheel and _wheelClr or _flyClr
+            if _f1flat then
+                local _flyY = math.min(_cy, (fromPos and fromPos.Y) or _cy, (exactPos and exactPos.Y) or _cy)
+                w.lifted = (w.topY and not w.haz and (w.topY <= _flyY - _legExt - 0.5)) or nil
+            else
+                local _canOver = (w.topY + _clr <= _cy + _liftCap)
+                if _canOver and _G.Yxy_ClimbAwareLift ~= false and not w.wheel and fromPos and w.center then
+                    local _tgt = exactPos or targetBasePos
+                    if _tgt then
+                        local _span = 0.9 * math.max(Vector2.new(_tgt.X - fromPos.X, _tgt.Z - fromPos.Z).Magnitude, 1)
+                        local _dO   = Vector2.new(w.center.X - fromPos.X, w.center.Z - fromPos.Z).Magnitude
+                        local _flightY = fromPos.Y + (_cy - fromPos.Y) * math.clamp(_dO / _span, 0, 1)
+                        if _flightY < w.topY + _clr then _canOver = false end
+                    end end
+                w.lifted = (w.topY and not w.haz and not _forceDodge(w) and (w.wheel or _canOver)) or nil
+            end
+            if w.lifted and not _f1flat then
+                _lift[#_lift + 1] = { x = w.center.X, z = w.center.Z, r = w.radius, cr = w.coreR or w.radius, top = w.topY, liftY = w.topY + _clr }
+            end end
+        _G.Yxy_FlightLiftObstacles = _lift
+    else
+        for _, w in ipairs(_cyberWheels) do w.lifted = nil end
+        _G.Yxy_FlightLiftObstacles = nil
+    end
+    if _G.Yxy_ObstacleScan ~= false then
+        local _obs = {}
+        for _, w in ipairs(_cyberWheels) do
+            if not w.lifted then _obs[#_obs + 1] = { x = w.center.X, z = w.center.Z, r = w.radius,
+                                                     cr = (w.coreR or 0) + 2, strict = w.haz or nil } end
+        end
+        _G.Yxy_FlightObstacles = _obs
+    else
+        _G.Yxy_FlightObstacles = nil
+    end
+    local function _sweepHitsWheel(px, py, pz, dx, dy, dz) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+        local segLen2 = dx * dx + dy * dy + dz * dz
+        if segLen2 <= 0.01 then return false end
+        for _, w in ipairs(_cyberWheels) do
+            local t = ((w.center.X - px) * dx + (w.center.Y - py) * dy + (w.center.Z - pz) * dz) / segLen2
+            if t < 0 then t = 0 elseif t > 1 then t = 1 end
+            local ox = px + dx * t - w.center.X
+            local oy = w.flat and 0 or (py + dy * t - w.center.Y)
+            local oz = pz + dz * t - w.center.Z
+            if (ox * ox + oy * oy + oz * oz) < (w.radius * w.radius) then return true end
+        end
+        return false
+    end
+    local function wheelDetour(dst, cruiseY) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        if #_cyberWheels == 0 then return nil end
+        local origin = Vector3.new(fromPos.X, cruiseY, fromPos.Z)
+        local d = Vector3.new(dst.X - origin.X, 0, dst.Z - origin.Z)
+        local segLen2 = d.X * d.X + d.Z * d.Z
+        if segLen2 < 4 then return nil end
+        local _best, _bestT
+        for _, w in ipairs(_cyberWheels) do
+            local t = ((w.center.X - origin.X) * d.X + (w.center.Z - origin.Z) * d.Z) / segLen2
+            if t > 0.02 and t < 0.98 then
+                local ox = (origin.X + d.X * t) - w.center.X
+                local oz = (origin.Z + d.Z * t) - w.center.Z
+                local distXZ = math.sqrt(ox * ox + oz * oz)
+                if distXZ < w.radius and (not _bestT or t < _bestT) then _bestT = t; _best = { w = w, ox = ox, oz = oz, dist = distXZ } end
+            end end
+        if not _best then return nil end
+        local w = _best.w
+        local sx, sz
+        if _best.dist > 0.1 then
+            sx, sz = _best.ox / _best.dist, _best.oz / _best.dist
+        else
+            local pm = math.sqrt(d.X * d.X + d.Z * d.Z)
+            sx, sz = -d.Z / pm, d.X / pm
+        end
+        local clr = w.radius + (_G.Yxy_WheelDetourPad or 6)
+        return Vector3.new(w.center.X + sx * clr, cruiseY, w.center.Z + sz * clr)
+    end
+    local function baseDetour(dst, cruiseY) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        local _dsN = destPlot and destPlot.Name
+        local m = _G.Yxy_BaseLineMargin or 7
+        local function _crossAny(ax,az,bx,bz) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            for _, f in ipairs(_G.Yxy_BaseFootprints or {}) do
+                if f.minX and f.plot ~= _dsN
+                   and not (fromPos.X >= f.minX - m and fromPos.X <= f.maxX + m and fromPos.Z >= f.minZ - m and fromPos.Z <= f.maxZ + m) then
+                    if _segAABB(ax,az,bx,bz, f.minX-m, f.minZ-m, f.maxX+m, f.maxZ+m) then return f end
+                end end
+            return nil
+        end
+        local ax,az,bx,bz = fromPos.X, fromPos.Z, dst.X, dst.Z
+        local f = _crossAny(ax,az,bx,bz)
+        if not f then return nil end
+        local cx,cz = (f.minX+f.maxX)*0.5, (f.minZ+f.maxZ)*0.5
+        local reach = math.max(f.maxX-f.minX, f.maxZ-f.minZ)*0.5 + (_G.Yxy_BaseDetourClear or 16)
+        local dx,dz = bx-ax, bz-az
+        local Llen = math.sqrt(dx*dx + dz*dz); if Llen < 1 then return nil end
+        local px,pz = -dz/Llen, dx/Llen
+        for _, s in ipairs({ 1, -1 }) do
+            local ox,oz = cx + px*s*reach, cz + pz*s*reach
+            if not _crossAny(ax,az,ox,oz) and not _crossAny(ox,oz,bx,bz) then return Vector3.new(ox, cruiseY, oz) end
+        end
+        return nil
+    end
+    _baseAvoidRoute = function(dst, cruiseY) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+        local M = tonumber(_G.Yxy_BaseAvoidMargin) or (_charDims() + math.clamp(tonumber(_G.Yxy_BaseMarginPad) or 2, 1, 4))
+        _G.Yxy_BaseAvoidMarginUsed = M
+        local E = _G.Yxy_BaseAvoidCornerOut or 3
+        local _dsN = destPlot and destPlot.Name
+        local fx, fz, dxp, dzp = fromPos.X, fromPos.Z, dst.X, dst.Z
+        if _G.Yxy_DstByContainment ~= false then
+            local LM = tonumber(_G.Yxy_DstNearMargin) or 12
+            local _signN, _bestPlot, _bestD = _dsN, nil, nil
+            for _, f in ipairs(_G.Yxy_BaseFootprints or {}) do
+                if f.minX then
+                    local _dxg, _dzg = math.max(f.minX - dxp, dxp - f.maxX, 0), math.max(f.minZ - dzp, dzp - f.maxZ, 0)
+                    local _ed = math.sqrt(_dxg * _dxg + _dzg * _dzg)
+                    if _ed <= LM and _G.Yxy_ContainPreferSign ~= false and _signN and f.plot == _signN then _bestPlot = f.plot; _bestD = -1
+                    elseif _ed <= LM and _bestD ~= -1 and (not _bestD or _ed < _bestD) then _bestD = _ed; _bestPlot = f.plot end
+                end end
+            if _bestPlot then _dsN = _bestPlot end
+        end
+        local function _inM(f, x, z, m) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return x >= f.minX - m and x <= f.maxX + m and z >= f.minZ - m and z <= f.maxZ + m end
+        local boxes = {}
+        for _, f in ipairs(_G.Yxy_BaseFootprints or {}) do
+            if f.minX and f.plot ~= _dsN then
+                local p = (not _inM(f, fx, fz, M) and not _inM(f, dxp, dzp, M)) and M
+                       or ((not _inM(f, fx, fz, 0) and not _inM(f, dxp, dzp, 0)) and 1 or nil)
+                if p then boxes[#boxes + 1] = { x0 = f.minX - p, z0 = f.minZ - p, x1 = f.maxX + p, z1 = f.maxZ + p, wall = true } end
+            end end
+        local _op, _skipFrac = _G.Yxy_ObjAvoidPad or 2, tonumber(_G.Yxy_ObstacleSkipCoreFrac) or 0.85
+        local _flyHalf, _propBoxPad = tonumber(_G.Yxy_FlyOverMaxHalf) or 6, tonumber(_G.Yxy_PropBoxPad) or M
+        local function _pushBox(bcx, bcz, brx, brz, hard, pad) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            local b = { x0 = bcx - brx, z0 = bcz - brz, x1 = bcx + brx, z1 = bcz + brz, hard = hard, cx = bcx, cz = bcz, rhx = brx - pad, rhz = brz - pad, pad = pad }
+            boxes[#boxes + 1] = b; return b
+        end
+        for _, w in ipairs(_cyberWheels or {}) do
+            if w.lifted ~= true then
+                local cx, cz = w.center.X, w.center.Z
+                local _pad = (w.pad or (w.radius - (w.coreR or 0))) + _op
+                if not w.wheel and not w.haz then
+                    _pad = math.min(_pad, _propBoxPad)
+                    local _rhx0, _rhz0 = (w.hx or w.coreR or 0), (w.hz or w.coreR or 0)
+                    for _, e in ipairs({ { fx, fz }, { dxp, dzp } }) do
+                        local _rg = math.max((cx - _rhx0) - e[1], e[1] - (cx + _rhx0), (cz - _rhz0) - e[2], e[2] - (cz + _rhz0), 0)
+                        if _rg > 0 and _rg <= _pad + 0.5 then _pad = math.max(1, _rg - 0.75) end
+                    end end
+                local _rx, _rz = (w.wheel and w.coreR or (w.hx or w.coreR)) + _pad, (w.wheel and w.coreR or (w.hz or w.coreR)) + _pad
+                local _sdx, _sdz, _ddx, _ddz = fx - cx, fz - cz, dxp - cx, dzp - cz
+                local _sIn, _dIn
+                if w.wheel or _G.Yxy_SkipCoreRect == false or not (w.hx and w.hz) then
+                    local _ex = (w.coreR or w.radius) * _skipFrac; local _ex2 = _ex * _ex
+                    _sIn, _dIn = (_sdx * _sdx + _sdz * _sdz) < _ex2, (_ddx * _ddx + _ddz * _ddz) < _ex2
+                else
+                    local _chx, _chz = w.hx * _skipFrac, w.hz * _skipFrac
+                    _sIn = math.abs(_sdx) < _chx and math.abs(_sdz) < _chz
+                    _dIn = math.abs(_ddx) < _chx and math.abs(_ddz) < _chz
+                end
+                if not _sIn and not _dIn then
+                    local _hard = ((math.max(w.hx or w.coreR or 0, w.hz or w.coreR or 0) > _flyHalf) and not w.wheel and _G.Yxy_HardWideObstacles ~= false) or nil
+                    local _parts = (_G.Yxy_CapabilityBoxes ~= false) and not w.wheel and not w.haz and w.parts or nil
+                    if _parts then
+                        local _bandTop = cruiseY + (tonumber(_G.Yxy_PassUnderHead) or 6)
+                        local _lowY = math.min(cruiseY, (fromPos and fromPos.Y) or cruiseY, (exactPos and exactPos.Y) or cruiseY)
+                        local _bandBot, _band = _lowY - (tonumber(_G.Yxy_PassOverFeet) or 3.0), {}
+                        for _, pp in ipairs(_parts) do if pp.y0 <= _bandTop and pp.y1 >= _bandBot then _band[#_band + 1] = pp end end
+                        local _nb = #_band
+                        if _nb > 0 and _nb <= (tonumber(_G.Yxy_SplitMaxParts) or 20) then
+                            for _, pp in ipairs(_band) do _pushBox((pp.x0 + pp.x1) * 0.5, (pp.z0 + pp.z1) * 0.5, (pp.x1 - pp.x0) * 0.5 + _pad, (pp.z1 - pp.z0) * 0.5 + _pad, _hard, _pad) end
+                        elseif _nb > 0 then
+                            local bx0, bz0, bx1, bz1 = math.huge, math.huge, -math.huge, -math.huge
+                            for _, pp in ipairs(_band) do
+                                bx0 = math.min(bx0, pp.x0); bx1 = math.max(bx1, pp.x1); bz0 = math.min(bz0, pp.z0); bz1 = math.max(bz1, pp.z1)
+                            end
+                            _pushBox((bx0 + bx1) * 0.5, (bz0 + bz1) * 0.5, (bx1 - bx0) * 0.5 + _pad, (bz1 - bz0) * 0.5 + _pad, _hard, _pad)
+                        end
+                    else
+                        local _b = _pushBox(cx, cz, _rx, _rz, _hard, _pad)
+                        _b.haz = w.haz or nil; _b.wheel = w.wheel or nil
+                    end end end end
+        local function _segBox(ax, az, bx, bz, b) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return _segAABB(ax, az, bx, bz, b.x0, b.z0, b.x1, b.z1) end
+        local baseCell, uwalls = math.max(tonumber(_G.Yxy_GridCell) or 6, 1), {}
+        local _aisleX, _dstF, _dstOpenFace, _stF, _stFace, _stWin, _dstWin = tonumber(_G.Yxy_AisleX) or -410
+        do
+            local T, MU = math.max(tonumber(_G.Yxy_BaseWallT) or (1.5 * baseCell), 1.5 * baseCell), tonumber(_G.Yxy_DstExteriorBerth) or M
+            local function _openFace(f, px, pz) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                local dn, dp, zn, zp = px - f.minX, f.maxX - px, pz - f.minZ, f.maxZ - pz
+                local m = math.min(dn, dp, zn, zp)
+                if m == dn then return "-X" elseif m == dp then return "+X" elseif m == zn then return "-Z" else return "+Z" end
+            end
+            local function _addU(f, face, wc) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                local TT = math.min(T, 0.4 * math.min(f.maxX - f.minX, f.maxZ - f.minZ))
+                local eW, eE = (face == "-X") and 0 or MU, (face == "+X") and 0 or MU
+                local eN, eP = (face == "-Z") and 0 or MU, (face == "+Z") and 0 or MU
+                if face ~= "-X" then uwalls[#uwalls + 1] = { x0 = f.minX - MU, z0 = f.minZ - eN, x1 = f.minX + TT, z1 = f.maxZ + eP } end
+                if face ~= "+X" then uwalls[#uwalls + 1] = { x0 = f.maxX - TT, z0 = f.minZ - eN, x1 = f.maxX + MU, z1 = f.maxZ + eP } end
+                if face ~= "-Z" then uwalls[#uwalls + 1] = { x0 = f.minX - eW, z0 = f.minZ - MU, x1 = f.maxX + eE, z1 = f.minZ + TT } end
+                if face ~= "+Z" then uwalls[#uwalls + 1] = { x0 = f.minX - eW, z0 = f.maxZ - TT, x1 = f.maxX + eE, z1 = f.maxZ + MU } end
+                local dh = tonumber(_G.Yxy_DoorHalf) or 19
+                local _xf, _neg = (face == "-X" or face == "+X"), (face == "-X" or face == "-Z")
+                local a0, a1, n0, n1 = _xf and f.minZ or f.minX, _xf and f.maxZ or f.maxX, _xf and f.minX or f.minZ, _xf and f.maxX or f.maxZ
+                wc = math.max(a0 + dh, math.min(wc or (a0 + a1) * 0.5, a1 - dh))
+                local _sdOK = (_G.Yxy_SmoothDoorApproach == true) and not isSecondFloor
+                local JB, JT = _sdOK and math.max(tonumber(_G.Yxy_DoorJambBerth) or 4, 0) or MU, _sdOK or nil
+                local b0, b1 = _neg and (n0 - JB) or (n1 - TT), _neg and (n0 + TT) or (n1 + JB)
+                local function _uw(alo, ahi) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                    uwalls[#uwalls + 1] = _xf and { x0 = b0, z0 = alo, x1 = b1, z1 = ahi, jamb = JT } or { x0 = alo, z0 = b0, x1 = ahi, z1 = b1, jamb = JT }
+                end
+                if wc - dh > a0 + 1 then _uw(a0 - MU, wc - dh) end
+                if a1 - 1 > wc + dh then _uw(wc + dh, a1 + MU) end
+                return { axis = _xf and "z" or "x", c = wc, h = dh, t = TT }
+            end
+            local function _laserDoorZ(plotName) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                local pf = Workspace:FindFirstChild("Plots")
+                local lh = pf and plotName and pf:FindFirstChild(plotName)
+                lh = lh and lh:FindFirstChild("LaserHitbox")
+                local m = lh and (lh:FindFirstChild("Main") or lh:FindFirstChildWhichIsA("BasePart"))
+                return m and m.Position.Z or nil
+            end
+            local startF, dstF
+            for _, f in ipairs(_G.Yxy_BaseFootprints or {}) do
+                if f.minX and not startF and _inM(f, fx, fz, 0) then startF = f end
+                if f.minX and not dstF and f.plot == _dsN then dstF = f end
+            end
+            if startF then
+                local _sf = ((startF.minX + startF.maxX) * 0.5 <= _aisleX) and "+X" or "-X"
+                _G.Yxy_StartRoof = false
+                _stWin = _addU(startF, _sf, _laserDoorZ(startF.plot))
+                _stF = startF; _stFace = _sf
+            end
+            if dstF and dstF ~= startF then
+                local _front = ((dstF.minX + dstF.maxX) * 0.5 <= _aisleX) and "+X" or "-X"
+                local _back  = (_front == "+X") and "-X" or "+X"
+                local _band  = tonumber(_G.Yxy_SideFlushBand) or 8
+                local _of    = _openFace(dstF, dxp, dzp)
+                if _sideChosen then _of = (dzp >= (dstF.minZ + dstF.maxZ) * 0.5) and "+Z" or "-Z"
+                elseif _of == _back then _of = _front
+                elseif _of == "-Z" or _of == "+Z" then
+                    local _flush = (dzp - dstF.minZ <= _band) and "-Z" or ((dstF.maxZ - dzp <= _band) and "+Z" or nil)
+                    if _flush ~= _of then _of = _front end
+                end
+                local _wc
+                if _of == "-X" or _of == "+X" then _wc = _laserDoorZ(dstF.plot) else _wc = dxp end
+                _dstWin = _addU(dstF, _of, _wc)
+                _dstF = dstF; _dstOpenFace = _of
+            end end
+        local function _clearW(ax, az, bx, bz) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            for _, b in ipairs(boxes) do if _segBox(ax, az, bx, bz, b) then return false end end
+            for _, b in ipairs(uwalls) do if _segBox(ax, az, bx, bz, b) then return false end end
+            return true
+        end
+        local MB = _G.Yxy_MapBounds
+        local haveMB = MB and MB.minX and MB.maxX and MB.minZ and MB.maxZ and MB.maxX > MB.minX and MB.maxZ > MB.minZ
+        local function _inB(x, z) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return (not haveMB) or (x >= MB.minX and x <= MB.maxX and z >= MB.minZ and z <= MB.maxZ) end
+        local function _shortcut(route, clearFn) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            local pts = { Vector3.new(fx, cruiseY, fz) }
+            for _, v in ipairs(route) do pts[#pts + 1] = v end
+            for _pass = 1, 3 do
+                local removed, i = false, 2
+                while i <= #pts - 1 do
+                    local a, c = pts[i - 1], pts[i + 1]
+                    if clearFn(a.X, a.Z, c.X, c.Z) and _inB(c.X, c.Z) then table.remove(pts, i); removed = true else i = i + 1 end
+                end
+                if not removed then break end
+            end
+            local o = {} for k = 2, #pts do o[#o + 1] = pts[k] end return o
+        end
+        if _G.Yxy_GridAStar ~= false then
+            local SQ2, CLR = 1.4142548155578641, math.max(tonumber(_G.Yxy_PathClearance) or 4, 0)
+            local basePad = tonumber(_G.Yxy_GridPad) or 24
+            repeat
+                local cell, pCLR = baseCell, math.max(tonumber(_G.Yxy_PropPullClearance) or 2, 0)
+                if _G.Yxy_PropSmooth == false then pCLR = CLR end
+                local function _softProp(b) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return b.cx ~= nil and not b.wall and not b.hard and not b.haz and not b.wheel end
+                local function _mkClear(hardC, softC, core) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                    local L = {}
+                    for _, b in ipairs(boxes) do
+                        local _sp = _softProp(b)
+                        if core and _sp then L[#L + 1] = { x0 = b.cx - (b.rhx + softC), z0 = b.cz - (b.rhz + softC), x1 = b.cx + (b.rhx + softC), z1 = b.cz + (b.rhz + softC) }
+                        else local _c = _sp and softC or hardC; L[#L + 1] = { x0 = b.x0 - _c, z0 = b.z0 - _c, x1 = b.x1 + _c, z1 = b.z1 + _c } end
+                    end
+                    for _, b in ipairs(uwalls) do local _c = b.jamb and 0 or hardC; L[#L + 1] = { x0 = b.x0 - _c, z0 = b.z0 - _c, x1 = b.x1 + _c, z1 = b.z1 + _c } end
+                    return function(ax, az, bx, bz) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                        for _, b in ipairs(L) do if _segAABB(ax, az, bx, bz, b.x0, b.z0, b.x1, b.z1) then return false end end
+                        return true
+                    end end
+                local _clearUC = (CLR > 0) and _mkClear(CLR, pCLR, false) or _clearW
+                local PGAP = CLR + 2
+                local function _portalPt(f, face, ax, az, win) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                    if win then
+                        if win.axis == "z" then az = math.clamp(az, win.c - win.h + 1.5, win.c + win.h - 1.5) else ax = math.clamp(ax, win.c - win.h + 1.5, win.c + win.h - 1.5) end
+                    end
+                    local cm0 = math.max(tonumber(_G.Yxy_PortalCornerMargin) or 7, 0)
+                    local function _cmFor(span) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+if _G.Yxy_PortalClampGuard == false then return cm0 end return math.min(cm0, math.max(0, span * 0.5 - 0.5)) end
+                    if face == "+X" then local cm=_cmFor(f.maxZ-f.minZ); return f.maxX + PGAP, math.clamp(az, f.minZ + cm, f.maxZ - cm)
+                    elseif face == "-X" then local cm=_cmFor(f.maxZ-f.minZ); return f.minX - PGAP, math.clamp(az, f.minZ + cm, f.maxZ - cm)
+                    elseif face == "+Z" then local cm=_cmFor(f.maxX-f.minX); return math.clamp(ax, f.minX + cm, f.maxX - cm), f.maxZ + PGAP
+                    else local cm=_cmFor(f.maxX-f.minX); return math.clamp(ax, f.minX + cm, f.maxX - cm), f.minZ - PGAP end
+                end
+                local function _nearF(f, x, z) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                    local _m = tonumber(_G.Yxy_DstNearMargin) or 12
+                    local _dxg, _dzg = math.max(f.minX - x, x - f.maxX, 0), math.max(f.minZ - z, z - f.maxZ, 0)
+                    return (_dxg * _dxg + _dzg * _dzg) <= _m * _m
+                end
+                local rfx, rfz, rdx, rdz, sPortal, gPortal, sAlign, gAlign = fx, fz, dxp, dzp
+                local function _alignPt(f, face, win, tpc) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                    local tin = ((win and win.t) or 9) + 1.5
+                    if face == "-X" then return Vector3.new(f.minX + tin, cruiseY, tpc) elseif face == "+X" then return Vector3.new(f.maxX - tin, cruiseY, tpc)
+                    elseif face == "-Z" then return Vector3.new(tpc, cruiseY, f.minZ + tin) else return Vector3.new(tpc, cruiseY, f.maxZ - tin) end
+                end
+                local function _offWin(win, tc) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return win ~= nil and math.abs(tc - win.c) > win.h - 1.5 end
+                if _G.Yxy_PortalRoute ~= false then
+                    local _bothSame = _stF and _dstF and _stF == _dstF
+                    if _stF and _stFace and not _bothSame and _inM(_stF, fx, fz, 0)
+                       and not (_dstF and _inM(_stF, dxp, dzp, 0)) then
+                        local px, pz = _portalPt(_stF, _stFace, fx, fz, _stWin)
+                        if _inB(px, pz) then
+                            rfx, rfz = px, pz; sPortal = Vector3.new(px, cruiseY, pz)
+                            local _tc = (_stWin and _stWin.axis == "z") and fz or fx
+                            if _offWin(_stWin, _tc) then sAlign = _alignPt(_stF, _stFace, _stWin, (_stWin.axis == "z") and pz or px) end
+                        end end
+                    local _needDstPortal = true
+                    if _G.Yxy_PortalOnlyIfWalled == true and not isSecondFloor and _dstF and _dstF.plot then
+                        pcall(function() LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                            local _plotsF = Workspace:FindFirstChild("Plots")
+                            local _pInst  = _plotsF and _plotsF:FindFirstChild(tostring(_dstF.plot))
+                            if not _pInst then return end
+                            local _ivx, _ivz = (_dstF.minX + _dstF.maxX) * 0.5 - dxp, (_dstF.minZ + _dstF.maxZ) * 0.5 - dzp
+                            local _ivm = math.sqrt(_ivx * _ivx + _ivz * _ivz)
+                            if _ivm <= 0.01 then return end
+                            local _rpW = RaycastParams.new()
+                            _P(_rpW, "FilterType", Enum.RaycastFilterType.Include, "FilterDescendantsInstances", { _pInst }, "RespectCanCollide", true)
+                            local _pd = math.clamp(tonumber(_G.Yxy_PortalWallProbe) or 3, 1, 8)
+                            if Workspace:Raycast(Vector3.new(dxp, ((dst and dst.Y) or cruiseY) + 1, dzp),
+                                                 Vector3.new(_ivx / _ivm * _pd, 0, _ivz / _ivm * _pd), _rpW) then _needDstPortal = false end
+                        end) end
+                    if _dstF and _dstOpenFace and not _bothSame and _needDstPortal and _nearF(_dstF, dxp, dzp) then
+                        local px, pz = _portalPt(_dstF, _dstOpenFace, dxp, dzp, _dstWin)
+                        if _inB(px, pz) then
+                            rdx, rdz = px, pz; gPortal = Vector3.new(px, cruiseY, pz)
+                            local _tc = (_dstWin and _dstWin.axis == "z") and dzp or dxp
+                            if _offWin(_dstWin, _tc) then
+                                local _skipAlign = false
+                                if _G.Yxy_PadAlignSkip ~= false and not _inM(_dstF, dxp, dzp, 0) then
+                                    if _dstOpenFace == "+X" then _skipAlign = dxp >= _dstF.maxX
+                                    elseif _dstOpenFace == "-X" then _skipAlign = dxp <= _dstF.minX
+                                    elseif _dstOpenFace == "+Z" then _skipAlign = dzp >= _dstF.maxZ
+                                    else _skipAlign = dzp <= _dstF.minZ end
+                                end
+                                if not _skipAlign then gAlign = _alignPt(_dstF, _dstOpenFace, _dstWin, (_dstWin.axis == "z") and pz or px) end
+                            end end end end
+                if _G.Yxy_GridDirectWhenClear == true and _G.Yxy_SmoothDoorApproach ~= false and not isSecondFloor
+                   and _inB(fx, fz) and _inB(dxp, dzp) and _clearW(fx, fz, dxp, dzp) then
+                    _G.Yxy_BaseAvoidDbg = "GRID direct-true a1"; return { dst }
+                end
+                if _inB(rfx, rfz) and _inB(rdx, rdz) and _clearW(rfx, rfz, rdx, rdz) then
+                    local fastOut = {}
+                    if sAlign then fastOut[#fastOut + 1] = sAlign end; if sPortal then fastOut[#fastOut + 1] = sPortal end
+                    if gPortal then fastOut[#fastOut + 1] = gPortal end; if gAlign then fastOut[#fastOut + 1] = gAlign end
+                    fastOut[#fastOut + 1] = dst
+                    _G.Yxy_BaseAvoidDbg = (sPortal or gPortal) and string.format("GRID portal-direct %d hops", #fastOut) or "GRID direct"
+                    return fastOut
+                end
+                local gMinX, gMaxX = math.min(fx, dxp) - basePad, math.max(fx, dxp) + basePad
+                local gMinZ, gMaxZ = math.min(fz, dzp) - basePad, math.max(fz, dzp) + basePad
+                if haveMB then
+                    gMinX = math.max(gMinX, MB.minX); gMaxX = math.min(gMaxX, MB.maxX)
+                    gMinZ = math.max(gMinZ, MB.minZ); gMaxZ = math.min(gMaxZ, MB.maxZ)
+                end
+                if gMaxX <= gMinX or gMaxZ <= gMinZ then break end
+                local cols, rows = math.floor((gMaxX - gMinX) / cell) + 1, math.floor((gMaxZ - gMinZ) / cell) + 1
+                if cols * rows > (tonumber(_G.Yxy_GridMaxCells) or 12000) then break end
+                local function _ci(x) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return math.clamp(math.floor((x - gMinX) / cell) + 1, 1, cols) end
+                local function _cj(z) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return math.clamp(math.floor((z - gMinZ) / cell) + 1, 1, rows) end
+                local function _wx(ci) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return gMinX + (ci - 1) * cell + cell * 0.5 end
+                local function _wz(cj) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return gMinZ + (cj - 1) * cell + cell * 0.5 end
+                local function _idx(ci, cj) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+return (cj - 1) * cols + ci end
+                local blocked, hc = {}, cell * 0.5
+                local function _stamp(b) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+                    local bx0, bx1, bz0, bz1 = b.x0, b.x1, b.z0, b.z1
+                    local ci0, ci1 = _ci(bx0 - hc), _ci(bx1 + hc)
+                    for cj = _cj(bz0 - hc), _cj(bz1 + hc) do
+                        local cz = _wz(cj)
+                        if not (cz + hc < bz0 or cz - hc > bz1) then
+                            local rowbase = (cj - 1) * cols
+                            for ci = ci0, ci1 do
+                                local cx = _wx(ci); if not (cx + hc < bx0 or cx - hc > bx1) then blocked[rowbase + ci] = true end
+                            end end end end
+                for _, b in ipairs(boxes) do _stamp(b) end
+                for _, b in ipairs(uwalls) do _stamp(b) end
+                local function _freeNear(ci, cj) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                    if not blocked[_idx(ci, cj)] then return ci, cj end
+                    for r = 1, tonumber(_G.Yxy_GridEscapeRing) or 6 do
+                        for dj = -r, r do for di = -r, r do
+                            if math.abs(di) == r or math.abs(dj) == r then
+                                local ni, nj = ci + di, cj + dj
+                                if ni >= 1 and ni <= cols and nj >= 1 and nj <= rows and not blocked[_idx(ni, nj)] then return ni, nj end
+                            end
+                        end end
+                    end
+                    blocked[_idx(ci, cj)] = false
+                    return ci, cj
+                end
+                local sCi, sCj = _freeNear(_ci(rfx), _cj(rfz))
+                local gCi, gCj = _freeNear(_ci(rdx), _cj(rdz))
+                local sIdx, gIdx = _idx(sCi, sCj), _idx(gCi, gCj)
+                local g, parent, f, closed, heap = {}, {}, {}, {}, {}
+                local function _h(ci, cj) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+local dx, dz = math.abs(ci - gCi), math.abs(cj - gCj); return cell * ((dx + dz) + (SQ2 - 2) * math.min(dx, dz)) end
+                local function _push(id) LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+                    heap[#heap + 1] = id; local c = #heap
+                    while c > 1 do
+                        local p = math.floor(c / 2); if f[heap[p]] <= f[heap[c]] then break end
+                        heap[p], heap[c] = heap[c], heap[p]; c = p
+                    end end
+                local function _pop() LPH_ATTRIBUTES(PRESET(FAST), ERROR_HANDLING(false))
+                    local top, n = heap[1], #heap
+                    heap[1] = heap[n]; heap[n] = nil; n = n - 1; local c = 1
+                    while true do
+                        local l, r, s = c * 2, c * 2 + 1, c
+                        if l <= n and f[heap[l]] < f[heap[s]] then s = l end if r <= n and f[heap[r]] < f[heap[s]] then s = r end
+                        if s == c then return top end
+                        heap[c], heap[s] = heap[s], heap[c]; c = s
+                    end end
+                g[sIdx] = 0; f[sIdx] = _h(sCi, sCj); _push(sIdx)
+                local OFF = { {1,0,cell},{-1,0,cell},{0,1,cell},{0,-1,cell},
+                              {1,1,SQ2*cell},{1,-1,SQ2*cell},{-1,1,SQ2*cell},{-1,-1,SQ2*cell} }
+                local _tpen, pdir, reached = tonumber(_G.Yxy_TurnPenalty) or 3, {}, false
+                while #heap > 0 do
+                    local u = _pop()
+                    if not closed[u] then
+                        if u == gIdx then reached = true; break end
+                        closed[u] = true
+                        local uj = math.floor((u - 1) / cols); local ui = u - uj * cols; uj = uj + 1
+                        local pd, gu = pdir[u], g[u]
+                        for _, o in ipairs(OFF) do
+                            local o1, o2, w = o[1], o[2], o[3]; local ni, nj = ui + o1, uj + o2
+                            if ni >= 1 and ni <= cols and nj >= 1 and nj <= rows then
+                                local nIdx = _idx(ni, nj)
+                                local okn = (not blocked[nIdx]) and (not closed[nIdx])
+                                if okn and o1 ~= 0 and o2 ~= 0 and (blocked[_idx(ni, uj)] or blocked[_idx(ui, nj)]) then okn = false end
+                                if okn then
+                                    local ng = gu + w + ((pd and (pd[1] ~= o1 or pd[2] ~= o2)) and _tpen or 0)
+                                    if g[nIdx] == nil or ng < g[nIdx] then
+                                        g[nIdx] = ng; parent[nIdx] = u; pdir[nIdx] = o; f[nIdx] = ng + _h(ni, nj); _push(nIdx)
+                                    end end end end end end
+                if reached then
+                    local rev, cc = {}, gIdx
+                    while cc do rev[#rev + 1] = cc; cc = parent[cc] end
+                    local P = { { x = rfx, z = rfz } }
+                    for i = #rev - 1, 2, -1 do
+                        local cj = math.floor((rev[i] - 1) / cols)
+                        P[#P + 1] = { x = _wx(rev[i] - cj * cols), z = _wz(cj + 1) }
+                    end
+                    P[#P + 1] = { x = rdx, z = rdz }
+                    local out, anchor, i = {}, 1, 2
+                    while i < #P do
+                        if _clearUC(P[anchor].x, P[anchor].z, P[i + 1].x, P[i + 1].z) and _inB(P[i + 1].x, P[i + 1].z) then i = i + 1
+                        else out[#out + 1] = Vector3.new(P[i].x, cruiseY, P[i].z); anchor = i; i = i + 1 end
+                    end
+                    local final = {}
+                    if sAlign then final[#final + 1] = sAlign end; if sPortal then final[#final + 1] = sPortal end
+                    for _, v in ipairs(out) do final[#final + 1] = v end
+                    if gPortal then
+                        final[#final + 1] = gPortal; if gAlign then final[#final + 1] = gAlign end
+                    else
+                        local _lf = final[#final]
+                        local _tx, _tz = _lf and _lf.X or rfx, _lf and _lf.Z or rfz
+                        if not _clearW(_tx, _tz, dxp, dzp) then
+                            if #final == 0 then final[#final + 1] = Vector3.new(_wx(sCi), cruiseY, _wz(sCj)) end
+                            final[#final + 1] = Vector3.new(_wx(gCi), cruiseY, _wz(gCj))
+                        end end
+                    final[#final + 1] = dst
+                    if _G.Yxy_RoutePolish ~= false and #final > 1 then
+                        local MC = math.max(tonumber(_G.Yxy_MergeClearance) or 6, 0)
+                        local MCp = (_G.Yxy_PropSmooth == false) and MC or math.max(tonumber(_G.Yxy_PropMergeClearance) or 2, 0)
+                        final = _shortcut(final, _mkClear(MC, MCp, false))
+                    end
+                    local _debloatFinal
+                    if _G.Yxy_FinalSmooth ~= false then
+                        _debloatFinal = function(route) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                            if not route or #route <= 2 then return route end
+                            return _shortcut(route, _mkClear(math.max(tonumber(_G.Yxy_MergeClearance) or 6, 0), math.max(tonumber(_G.Yxy_FinalSmoothClr) or ((_G.Yxy_FinalSmoothSafe ~= false) and 6 or 3), 0), true))
+                        end end
+                    if _G.Yxy_ColinearCollapse ~= false and #final > 2 then
+                        local _px, _pz, k = fx, fz, 1
+                        while k <= #final - 1 do
+                            local b, c = final[k], final[k + 1]
+                            local abx, abz, bcx, bcz = b.X - _px, b.Z - _pz, c.X - b.X, c.Z - b.Z
+                            local la, lc = math.sqrt(abx * abx + abz * abz), math.sqrt(bcx * bcx + bcz * bcz)
+                            if la > 0.01 and lc > 0.01 and math.abs(abx * bcz - abz * bcx) / (la * lc) < 0.026 then table.remove(final, k) else _px, _pz = b.X, b.Z; k = k + 1 end
+                        end end
+                    _G.Yxy_BaseAvoidDbg = string.format("GRID A* %d hops %dx%d %db %du a1%s", #final, cols, rows, #boxes, #uwalls, (sPortal or gPortal) and " P" or "")
+                    return _debloatFinal and _debloatFinal(final) or final
+                end until true
+            _G.Yxy_BaseAvoidDbg = "GRID ENCLOSED -> corner-graph"
+            if _G.Yxy_GridEnclosedDirect == true then return { dst } end
+        end
+        if _clearW(fx, fz, dxp, dzp) then return { dst } end
+        local nodes = { { x = fx, z = fz }, { x = dxp, z = dzp } }
+        local function _addNode(x, z) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+if _inB(x, z) then nodes[#nodes + 1] = { x = x, z = z } end end
+        for _, L in ipairs({ boxes, uwalls }) do for _, b in ipairs(L) do
+            _addNode(b.x0 - E, b.z0 - E); _addNode(b.x0 - E, b.z1 + E); _addNode(b.x1 + E, b.z0 - E); _addNode(b.x1 + E, b.z1 + E)
+        end end
+        local N, INF, prev, reached = #nodes, math.huge, {}, false
+        do
+            local g, f, open, closed = {}, {}, {}, {}
+            for i = 1, N do g[i] = INF; f[i] = INF end
+            local function _h(i) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+local hx, hz = nodes[i].x - dxp, nodes[i].z - dzp; return math.sqrt(hx*hx + hz*hz) end
+            g[1] = 0; f[1] = _h(1); open[1] = true
+            while true do
+                local u, best = nil, INF
+                for i = 1, N do if open[i] and f[i] < best then best = f[i]; u = i end end
+                if not u then break end
+                if u == 2 then reached = true; break end
+                open[u] = nil; closed[u] = true
+                local nu = nodes[u]
+                for v = 1, N do
+                    local nv = nodes[v]
+                    if not closed[v] and _clearW(nu.x, nu.z, nv.x, nv.z) then
+                        local ddx, ddz = nv.x - nu.x, nv.z - nu.z
+                        local tentative = g[u] + math.sqrt(ddx * ddx + ddz * ddz)
+                        if tentative < g[v] then prev[v] = u; g[v] = tentative; f[v] = tentative + _h(v); open[v] = true end
+                    end end end end
+        if not reached then _G.Yxy_BaseAvoidDbg = string.format("ENCLOSED: no base-free route (%d boxes)", #boxes); return { dst } end
+        local order, c = {}, 2
+        while c do order[#order + 1] = c; c = prev[c] end
+        local out = {}
+        for i = #order - 1, 1, -1 do local nd = nodes[order[i]]; out[#out + 1] = Vector3.new(nd.x, cruiseY, nd.z) end
+        out[#out] = dst
+        _G.Yxy_BaseAvoidDbg = string.format("A* ROUTE %d hops around %d bases", #out, #boxes)
+        return out
+    end
+
+    do
+        local _barMemo = {}
+        local function _barRaw(dst, cruiseY)
+            if typeof(dst) ~= "Vector3" or type(cruiseY) ~= "number" then return nil end
+            local from = Vector3.new(fromPos.X, cruiseY, fromPos.Z)
+            local goal = Vector3.new(dst.X, cruiseY, dst.Z)
+            local dist = Vector3.new(goal.X - from.X, 0, goal.Z - from.Z).Magnitude
+            local useJumpArc = dist >= 170
+            local okK, route
+            if useJumpArc then
+                okK, route = pcall(_kxmJumpPath, from, goal, nil)
+                if not okK or type(route) ~= "table" or #route == 0 then
+                    okK, route = pcall(_kxmComputeRoute, from, goal, nil)
+                end
+            else
+                okK, route = pcall(_kxmComputeRoute, from, goal, nil)
+            end
+            if not okK or type(route) ~= "table" or #route == 0 then
+                _G.Yxy_BaseAvoidDbg = "KXM ROUTE FAILED"
+                return nil
+            end
+            -- Keep the KXM route while retaining YXY's existing optional wall-clearance pass.
+            local out = table.create(#route)
+            for i, point in ipairs(route) do
+                out[i] = Vector3.new(point.X, point.Y, point.Z)
+            end
+            if _G.YxyPathAvoider ~= false and #out > 1 and type(_G.YxyPushOffWalls) == "function" then
+                local full = { from }
+                for _, point in ipairs(out) do full[#full + 1] = point end
+                local okP, pushed = pcall(_G.YxyPushOffWalls, full)
+                if okP and type(pushed) == "table" and #pushed >= 2 then
+                    out = {}
+                    for i = 2, #pushed do out[#out + 1] = pushed[i] end
+                end
+            end
+            _G.Yxy_BaseAvoidDbg = string.format("KXM %s ROUTE %d hops", useJumpArc and "JUMP" or "A* / VIS", #out)
+            return out
+        end
+        local _barNoDbg = "\0jhBarNoDbg"
+        _baseAvoidRoute = function(dst, cruiseY) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            if _G.Yxy_RouteMemo == false or typeof(dst) ~= "Vector3" or type(cruiseY) ~= "number" then return _barRaw(dst, cruiseY) end
+            local k = string.format("%.17g|%.17g|%.17g|%.17g", dst.X, dst.Y, dst.Z, cruiseY)
+            local m = _barMemo[k]
+            if m then
+                if m.dbg ~= _barNoDbg then _G.Yxy_BaseAvoidDbg = m.dbg end
+            else
+                local _prev = _G.Yxy_BaseAvoidDbg
+                _G.Yxy_BaseAvoidDbg = _barNoDbg
+                local r = _barRaw(dst, cruiseY)
+                local d = _G.Yxy_BaseAvoidDbg
+                if d == _barNoDbg then _G.Yxy_BaseAvoidDbg = _prev end
+                m = { r = r, dbg = d }
+                _barMemo[k] = m
+            end
+            local mr = m.r
+            if not mr then return nil end
+            local c = table.create(#mr)
+            for i = 1, #mr do c[i] = mr[i] end
+            return c
+        end end
+
+    local function straightClear(dst, cruiseY) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        local origin = Vector3.new(fromPos.X, cruiseY, fromPos.Z)
+        local destC  = Vector3.new(dst.X, cruiseY, dst.Z)
+        local d = destC - origin
+        if d.Magnitude < 2 then return true end
+        if _sweepHitsWheel(origin.X, origin.Y, origin.Z, d.X, d.Y, d.Z) then return false end
+        if _G.Yxy_FootprintCheck ~= false then
+            local _ax, _az, _bx, _bz = origin.X, origin.Z, destC.X, destC.Z
+            local _dsN = destPlot and destPlot.Name
+            local _m = _G.Yxy_BaseLineMargin or 7
+            for _, f in ipairs(_G.Yxy_BaseFootprints or {}) do
+                if f.minX and f.plot ~= _dsN then
+                    local _x0, _z0, _x1, _z1 = f.minX - _m, f.minZ - _m, f.maxX + _m, f.maxZ + _m
+                    local _rc = (_G.Yxy_Step15RawContain ~= false)
+                    local _cx0,_cz0,_cx1,_cz1 = (_rc and f.minX or _x0), (_rc and f.minZ or _z0), (_rc and f.maxX or _x1), (_rc and f.maxZ or _z1)
+                    if not (dst.X >= _cx0 and dst.X <= _cx1 and dst.Z >= _cz0 and dst.Z <= _cz1)
+                       and not (_ax >= _cx0 and _ax <= _cx1 and _az >= _cz0 and _az <= _cz1)
+                       and _segAABB(_ax, _az, _bx, _bz, _x0, _z0, _x1, _z1) then
+                        return false
+                    end end end end
+        local rp, ignore = _rpEx()
+        for _, c in ipairs(Workspace:GetChildren()) do if c.Name == "JewTempPlatform" then table.insert(ignore, c) end end
+        if destPlot and _G.Yxy_DodgeTargetBase == false then table.insert(ignore, destPlot) end
+        if myPlot and _G.Yxy_DodgeOwnBase ~= true then table.insert(ignore, myPlot) end
+        rp.FilterDescendantsInstances = ignore
+        local function _rayBlocked(o) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            local hit = Workspace:Raycast(o, d, rp)
+            if not hit then return false end
+            local _node = hit.Instance
+            while _node and _node ~= Workspace do if _node.Name:find("Trade") then return true end _node = _node.Parent end
+            if _G.Yxy_NearDestPlotStrict ~= false and plotsFolder and destPlot then
+                local _p = hit.Instance
+                while _p and _p.Parent do
+                    if _p.Parent == plotsFolder then if _p ~= destPlot and _p ~= myPlot then return true end break end
+                    _p = _p.Parent
+                end end
+            return Vector2.new(hit.Position.X - dst.X, hit.Position.Z - dst.Z).Magnitude > (_G.Yxy_NearDestTol or 8)
+        end
+        local _perp = Vector3.new(-d.Z, 0, d.X)
+        if _perp.Magnitude > 0.01 then _perp = _perp.Unit * 5 else _perp = Vector3.zero end
+        if _rayBlocked(origin) then return false end
+        if _rayBlocked(origin + _perp) then return false end
+        if _rayBlocked(origin - _perp) then return false end
+        return true
+    end
+    local function pathClearOfWheels(wps) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+        if not wps or #wps == 0 or #_cyberWheels == 0 then return true end
+        local prev = Vector3.new(fromPos.X, fromPos.Y, fromPos.Z)
+        for _, wp in ipairs(wps) do
+            if _sweepHitsWheel(prev.X, prev.Y, prev.Z, wp.X - prev.X, wp.Y - prev.Y, wp.Z - prev.Z) then return false end
+            prev = wp
+        end
+        return true
+    end
+    if signPart then
+        local intoBase = getSignInwardDir(signPart)
+        local _sPos = signPart.Position; local _rpR = _rpEx(nil, true)
+        local floorY = isSecondFloor and (_sPos.Y + 4) or -4.8
+        if isSecondFloor then
+            local _in6 = _sPos + intoBase * 6
+            local _gF = Workspace:Raycast(Vector3.new(_in6.X, _sPos.Y + 8, _in6.Z), Vector3.new(0, -20, 0), _rpR)
+            if _gF and _gF.Position.Y < _sPos.Y + 6 and _gF.Position.Y > _sPos.Y - 8 then floorY = _gF.Position.Y end
+        end
+        local cruiseY = cruiseYFor(floorY)
+        local _hiCast = isSecondFloor and _G.Yxy_F2SideHighCast ~= false
+        local _standOff = 3.5
+        local _lc = LocalPlayer.Character
+        local _lh, _lhum = _lc and _lc:FindFirstChild("HumanoidRootPart"), _lc and _lc:FindFirstChildOfClass("Humanoid")
+        if _lh and _lhum then _standOff = math.clamp(_lhum.HipHeight + _lh.Size.Y * 0.5 + (_G.Yxy_FootClearance or 0.3), 2.5, 9) end
+        local _fs = floorY + _standOff; local _downBd = isSecondFloor and (tonumber(_G.Yxy_F2FloorDownBand) or 8) or 18
+        local function _groundY(x, z) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            local _g = Workspace:Raycast(Vector3.new(x, floorY + 16, z), Vector3.new(0, -70, 0), _rpR)
+            if _g and (_g.Position.Y - floorY) <= 18 and (floorY - _g.Position.Y) <= _downBd then return math.min(_g.Position.Y + _standOff, _fs), true end
+            return _fs, false
+        end
+        local _probeY = floorY + 3
+        if isSecondFloor and signPart:IsA("BasePart") then
+            local _cfP, _sP = signPart.CFrame, signPart.Size
+            _probeY = math.max(_probeY, _sPos.Y + (math.abs(_cfP.RightVector.Y) * _sP.X + math.abs(_cfP.UpVector.Y) * _sP.Y + math.abs(_cfP.LookVector.Y) * _sP.Z) * 0.5 + 1)
+        end
+        local _hit = Workspace:Raycast(Vector3.new(_sPos.X - intoBase.X * 6, _probeY, _sPos.Z - intoBase.Z * 6), intoBase * 36, (_rpEx()))
+        local _distIn = _hit and (_hit.Position - _sPos):Dot(intoBase) or 999
+        if _distIn < 0 then _hit = nil; _distIn = 999 end
+        local _landXZ = (_hit and _distIn < 12) and (_hit.Position - intoBase * (_G.Yxy_LaserStandoff or 1.0)) or (_sPos + intoBase * (_G.Yxy_CloneStandoff or 5))
+        local _perp = Vector3.new(-intoBase.Z, 0, intoBase.X); _perp = (_perp.Magnitude > 0.01) and _perp.Unit or Vector3.new(0, 0, 1)
+        local function _wallBlocked(cand, cy) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            local o = Vector3.new(fromPos.X, cy, fromPos.Z); local dir = Vector3.new(cand.X, cy, cand.Z) - o; local dist = dir.Magnitude
+            if dist < 2 then return false end
+            local rpw, igw = _rpEx()
+            if myPlot and _G.Yxy_DodgeOwnBase ~= true then table.insert(igw, myPlot) end
+            for _ = 1, 6 do
+                rpw.FilterDescendantsInstances = igw
+                local hw = Workspace:Raycast(o, dir, rpw)
+                if not hw then return false end
+                if hw.Instance.CanCollide then return (hw.Position - o).Magnitude < dist - 4 end
+                table.insert(igw, hw.Instance)
+            end
+            return false
+        end
+        local _sideNavOut
+        local function _computeSidePoint(force) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+            if not destPlot then return nil end
+            local _signFlat = Vector3.new(_sPos.X, 0, _sPos.Z)
+            local _sideDir = ((Vector3.new(fromPos.X, 0, fromPos.Z) - _signFlat):Dot(_perp) >= 0) and 1 or -1
+            local _nx, _nz = _perp.X * _sideDir, _perp.Z * _sideDir; local _castDir = _perp * (-_sideDir) * 60
+            local _wallEdge, _fMinX, _fMaxX, _fMinZ, _fMaxZ
+            for _, f in ipairs(_G.Yxy_BaseFootprints or {}) do
+                if f.plot == destPlot.Name then
+                    _fMinX, _fMaxX, _fMinZ, _fMaxZ = f.minX, f.maxX, f.minZ, f.maxZ
+                    local _lx0, _lx1 = (f.minX - _signFlat.X) * _perp.X, (f.maxX - _signFlat.X) * _perp.X
+                    local _lz0, _lz1 = (f.minZ - _signFlat.Z) * _perp.Z, (f.maxZ - _signFlat.Z) * _perp.Z
+                    _wallEdge = (_sideDir > 0) and (math.max(_lx0, _lx1) + math.max(_lz0, _lz1)) or (math.min(_lx0, _lx1) + math.min(_lz0, _lz1))
+                    break
+                end end
+            local _pods = destPlot:FindFirstChild("AnimalPodiums")
+            local function _podSpawn(n) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                local p = _pods and _pods:FindFirstChild(n)
+                p = p and p:FindFirstChild("Base"); p = p and p:FindFirstChild("Spawn")
+                return (p and p:IsA("BasePart")) and p or nil
+            end
+            local _corner
+            for _, _sn in ipairs({ "1", "10" }) do
+                local s = _podSpawn(_sn); local _r = s and (s.Position - _sPos)
+                if _r and (((_r.X * _perp.X + _r.Z * _perp.Z) >= 0) == (_sideDir > 0)) then _corner = s end
+            end
+            _corner = _corner or _podSpawn("1") or _podSpawn("10")
+            local _cr = _corner and (_corner.Position - _sPos)
+            local _cornerDepth = _cr and (_cr.X * intoBase.X + _cr.Z * intoBase.Z) or math.clamp((Vector3.new(exactPos.X, 0, exactPos.Z) - _signFlat):Dot(intoBase), 8, 14)
+            local _depthFront = _cornerDepth
+            local _rpS = RaycastParams.new(); _P(_rpS, "FilterType", Enum.RaycastFilterType.Include, "FilterDescendantsInstances", { destPlot }, "RespectCanCollide", true)
+            local _ss = math.max(_G.Yxy_SideStandoff or 1, 0.5); local _clr = _G.Yxy_SidePathClearance or 12
+            if type(_cornerDepth) ~= "number" or _cornerDepth ~= _cornerDepth then _cornerDepth = (type(_depthFront) == "number" and _depthFront == _depthFront) and _depthFront or 11 end
+            local _ledgeDn = tonumber(_G.Yxy_F2LedgeDownBand) or 6; local _ledgeNy = tonumber(_G.Yxy_F2LedgeFlatNy) or 0.95
+            local function _entryY(x, z) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                local _g = Workspace:Raycast(Vector3.new(x, floorY + 3, z), Vector3.new(0, -22, 0), _rpR)
+                if _g and _g.Normal.Y > 0.5 and (not isSecondFloor or ((floorY - _g.Position.Y) <= _ledgeDn and _g.Normal.Y > _ledgeNy)) then return _g.Position.Y + _standOff end
+                return _fs
+            end
+            if _G.Yxy_SideDepthGuard ~= false and math.abs(_cornerDepth - _depthFront) > 0.5 then
+                local _gProbeY = _hiCast and (floorY + 4) or (floorY + 1)
+                local _fBand = tonumber(_G.Yxy_SideDepthFaceBand) or 1.5; local _band = tonumber(_G.Yxy_SideDepthGroundBand) or 3
+                local function _sideProbe(_d) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                    local _ia2 = _sPos + intoBase * _d
+                    local _h3 = Workspace:Raycast(Vector3.new(_ia2.X + _nx * 60, _gProbeY, _ia2.Z + _nz * 60), _castDir, _rpS)
+                    if not _h3 then return nil, nil end
+                    local _g3 = Workspace:Raycast(Vector3.new(_h3.Position.X + _nx * _ss, floorY + 10, _h3.Position.Z + _nz * _ss), Vector3.new(0, -40, 0), _rpR)
+                    return (_h3.Position.X - _sPos.X) * _perp.X + (_h3.Position.Z - _sPos.Z) * _perp.Z, (_g3 and _g3.Position.Y or nil)
+                end
+                local _latF, _gF = _sideProbe(_depthFront)
+                local function _depthOK(_d) LPH_ATTRIBUTES(ERROR_HANDLING(false))
+                    local _lat, _gy = _sideProbe(_d)
+                    if (not _lat) or (not _gy) then return false end
+                    if _latF and _fBand > 0 and math.abs(_lat - _latF) > _fBand then return false end
+                    return not (_gF and math.abs(_gy - _gF) > _band)
+                end
+                if not _depthOK(_cornerDepth) then
+                    local _ideal, _found = _cornerDepth, nil
+                    for _k = 1, math.clamp(tonumber(_G.Yxy_SideDepthSteps) or 6, 1, 12) do
+                        local _up, _dn = _ideal + _k, _ideal - _k
+                        if _up <= _depthFront and _depthOK(_up) then _found = _up break end
+                        if _dn >= _depthFront and _depthOK(_dn) then _found = _dn break end
+                    end
+                    _cornerDepth = _found or _depthFront
+                end end
+            local _inAt = _sPos + intoBase * _cornerDepth
+            local _o = Vector3.new(_inAt.X + _nx * 60, floorY + 1, _inAt.Z + _nz * 60)
+            local _sh = Workspace:Raycast(_o, _castDir, _rpS); local _wallOk = (_sh ~= nil)
+            if _hiCast then
+                local _shHigh = Workspace:Raycast(Vector3.new(_o.X, floorY + 4, _o.Z), _castDir, _rpS)
+                if _shHigh then _sh = _shHigh end
+                _wallOk = (_shHigh ~= nil)
+            end
+            local _faceX, _faceZ
+            if _sh then _faceX, _faceZ = _sh.Position.X, _sh.Position.Z else
+                local _lat = _sideDir * math.abs(_wallEdge or 22)
+                _faceX, _faceZ = _sPos.X + intoBase.X * _cornerDepth + _perp.X * _lat, _sPos.Z + intoBase.Z * _cornerDepth + _perp.Z * _lat
+            end
+            local _ssUse = _ss
+            if not isSecondFloor then
+                local _pb = tonumber(_G.Yxy_F1SidePullback)
+                if _pb == nil then
+                    local _pc = LocalPlayer.Character; local _ph = _pc and _pc:FindFirstChild("HumanoidRootPart")
+                    _pb = math.max(0, ((_ph and math.max(_ph.Size.X, _ph.Size.Z) * 0.5) or 1) + (tonumber(_G.Yxy_SideWallClear) or 0.6) - _ss)
+                end
+                _ssUse = _ss + _pb
+            end
+            local _sX, _sZ = _faceX + _nx * _ssUse, _faceZ + _nz * _ssUse
+            if _fMinX and _G.Yxy_SideOutsideClamp == true then
+                if math.abs(_nx) >= math.abs(_nz) then
+                    local _flush = ((_nx >= 0) and _fMaxX or _fMinX) + ((_nx >= 0) and _ss or -_ss)
+                    if (_nx >= 0 and _sX < _flush) or (_nx < 0 and _sX > _flush) then _sX =
